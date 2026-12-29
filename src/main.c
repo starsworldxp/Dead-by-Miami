@@ -287,26 +287,30 @@ static int elevTarget[4];
 static int hotelCount;
 static void hotel(int cx, int cz, int floors) {
     int id = hotelCount < 4 ? hotelCount++ : 0;
-    float hx = 5, hz = 5, x = cx * 2 + hx, z = cz * 2 + hz;
-    float h = floors * 3.2f + 4;
-    for (int i = cx * 2; i < (cx + 6) * 2; i++)
-        for (int j = cz * 2; j < (cz + 6) * 2; j++) {
-            int interior = (i >= (int)x - 4 && i <= (int)x + 4 && j >= (int)z - 4 && j <= (int)z + 4);
-            height[i][j] = interior ? 0 : h;
+    float hx = 4, hz = 4, x = cx * 2 + hx, z = cz * 2 + hz;
+    float h = floors * 3.2f + 3;
+    /* outer walls block, interior is fully walkable (doorway on south side) */
+    for (int i = (int)(x - hx); i < (int)(x + hx); i++)
+        for (int j = (int)(z - hz); j < (int)(z + hz); j++) {
+            if (i < 0 || i >= G || j < 0 || j >= G) continue;
+            int wall = (i <= (int)(x - hx) + 1 || i >= (int)(x + hx) - 2 ||
+                        j <= (int)(z - hz) + 1 || j >= (int)(z + hz) - 2);
+            int door = (i >= (int)x - 2 && i <= (int)x + 2 && j >= (int)(z - hz) && j <= (int)(z - hz) + 2);
+            height[i][j] = (wall && !door) ? h : 0;
         }
     model(0, 0, 0);
-    box(x, h * 0.5f, z, hx, h * 0.5f, hz, RGB(240, 235, 230));
-    flat(x - 4.5f, z - 4.5f, x + 4.5f, z + 4.5f, 0.05f, RGB(180, 160, 140));
-    box(x - 2, 0.4f, z - 1, 0.8f, 0.4f, 0.4f, RGB(120, 80, 60));
-    box(x + 1, 0.35f, z + 2, 0.5f, 0.35f, 0.5f, RGB(160, 140, 120));
+    /* exterior shell with window rows */
+    box(x, h * 0.5f, z, hx, h * 0.5f, hz, RGB(235, 230, 225));
     for (int f = 1; f <= floors; f++) {
         float fy = f * 3.2f;
-        flat(x - 4.2f, z - 4.2f, x + 4.2f, z + 4.2f, fy, RGB(200, 185, 165));
-        box(x + 3.2f, fy + 1.5f, z, 0.3f, 1.4f, 1.2f, RGB(80, 80, 90));
+        box(x, fy + 1.4f, z - hz + 0.1f, hx - 0.3f, 0.6f, 0.05f, RGB(80, 140, 200)); /* window band */
+        flat(x - 3.5f, z - 3.5f, x + 3.5f, z + 3.5f, fy, RGB(190, 175, 155));
     }
+    flat(x - 3.5f, z - 3.5f, x + 3.5f, z + 3.5f, 0.05f, RGB(170, 150, 130));
+    box(x - 1.5f, 0.4f, z - 0.5f, 0.7f, 0.4f, 0.35f, RGB(110, 75, 55));
+    /* elevator */
     float ey = elevY[id];
-    box(x + 3.2f, ey + 1.0f, z, 0.9f, 1.0f, 0.9f, RGB(220, 210, 190));
-    box(x + 3.2f, ey + 1.6f, z, 0.85f, 0.05f, 0.85f, RGB(180, 160, 120));
+    box(x + 2.8f, ey + 1.0f, z, 0.8f, 1.0f, 0.8f, RGB(210, 200, 180));
 }
 static void tower(int x, int z, int h);
 /* a solid box that also blocks movement up to its top */
@@ -496,12 +500,13 @@ static void city(void) {
                     building(cx + 5, cz + 9, 6, 2, 4.5f);
                 } else {
                     int h = 7 + rand() % 12;
-                    hotel(cx + 5, cz + 5, 4);
+                    building(cx + 5, cz + 5, 6, 6, h); tower(cx * 2, cz * 2, h);
                 }
             }
             palm(x + 8.6f, z + 8.6f); palm(x + 23.4f, z + 23.4f);
                     }
     model(0, 0, 0);
+    hotel(8, 8, 4); hotel(20, 20, 3); hotel(32, 8, 4);
     for (int i = 0; i < 14; i++) {                  /* distant skyline */
         float h = 12 + rand() % 28;
         box(165 + rand() % 20, h / 2, i * 11, 4, h / 2, 4, RGB(75,45,100));
