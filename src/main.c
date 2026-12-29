@@ -1,4 +1,4 @@
-/* VICE DEAD - first-person zombie survival, Miami sunset (PS Vita, vitaGL)
+/* MIAMI BY DEAD - first-person zombie survival, Miami sunset (PS Vita, vitaGL)
  * Left stick move | Right stick look | R fire | L aim | Square reload
  * Cross jump | Circle sprint | Triangle swap gun | D-pad left/right skin | up medkit | down grenade | Square opens chests | Start pause */
 #include <vitaGL.h>
@@ -1247,7 +1247,7 @@ int main(void) {
                 engHz = 42 + fabsf(*v) * 2.4f + fmodf(fabsf(*v), 7.5f) * 8 + fabsf(gas) * 10; engVol = 0.55f + 0.3f * fabsf(gas);
                 for (int i = 0; i < MAXZ && fabsf(*v) > 4; i++) {
                     float dx = zed[i].x - px, dz = zed[i].z - pz;
-                    if (zed[i].hp > 0 && dx * dx + dz * dz < 4) { zed[i].hp = 0; zed[i].die = 0.6f; score += 60; play(S_DIE); }
+                    if (zed[i].hp > 0 && dx * dx + dz * dz < 4) { zed[i].hp = 0; zed[i].die = 0.6f; score += 60; }
                 }
                 if (hit & SCE_CTRL_SQUARE) {
                     for (int s = -1; s <= 1; s += 2) {
@@ -1328,7 +1328,7 @@ int main(void) {
                         float dx = e->x - gx3, dz = e->z - gz3;
                         if (e->hp > 0 && dx * dx + dz * dz < 25 && fabsf(e->y - gy3) < 2.5f) {
                             e->hp -= 30; e->hit = 0.15f;
-                            if (e->hp <= 0) { e->die = 0.6f; score += 60; play(S_DIE); }
+                            if (e->hp <= 0) { e->die = 0.6f; score += 60; }
                         }
                     }
                 }
@@ -1368,7 +1368,7 @@ int main(void) {
                 }
                 if (best) {
                     best->hp -= (head ? 3 : 1) * (gun ? 1 : 2); best->hit = 0.08f; marker = 0.12f;
-                    if (best->hp <= 0) { play(S_DIE); best->die = 0.6f; score += head ? 100 : 60; res[gun] += 5; }
+                    if (best->hp <= 0) { best->die = 0.6f; score += head ? 100 : 60; res[gun] += 5; }
                 }
                 pitch += (gun ? 0.6f : 1.0f) * (aim ? 0.004f : 0.01f);
             }
@@ -1725,7 +1725,7 @@ int main(void) {
         if (menu) {
             static const char *names[4] = {"MIAMI", "DESERT", "TERMINAL", "NUKETOWN"};
             nv = hudAt;
-            text(300, 60, 12, "VICE DEAD", RGB(255,60,150));
+            text(300, 60, 12, "MIAMI BY DEAD", RGB(255,60,150));
             text(358, 160, 5, "CHOOSE MAP", white);
             rect(300, 420, 360, 60, RGBA(20,5,40,200));
             text(480 - (strlen(names[pick]) * 28 - 7) / 2.0f, 432, 7, names[pick], RGB(255,220,100));
