@@ -1,4 +1,4 @@
-/* MIAMI BY DEAD - first-person zombie survival, Miami sunset (PS Vita, vitaGL)
+/* VICE DEAD - first-person zombie survival, Miami sunset (PS Vita, vitaGL)
  * Left stick move | Right stick look | R fire | L aim | Square reload
  * Cross jump | Circle sprint | Triangle swap gun | D-pad left/right skin | up medkit | down grenade | Square opens chests | Start pause */
 #include <vitaGL.h>
@@ -42,7 +42,7 @@ static int shadN, spillN;              /* path distance to the player */
 static float ox, oz, oc = 1, os, tall = 1; /* model transform */
 
 /* ---------- Sound: synthesized at startup, mixed on its own thread ---------- */
-enum { S_RIFLE, S_MP7, S_HURT, S_CLICK, S_BOOM, S_CHEST, S_HUM, S_GROAN, S_DIE, S_GULP, S_DING, S_STEP, S_RELOAD, S_COUNT };
+enum { S_RIFLE, S_MP7, S_HURT, S_CLICK, S_BOOM, S_GULP, S_DING, S_RELOAD, S_COUNT };
 #define SLEN 48000                      /* 1 s at 48 kHz */
 static volatile float music, tone = 0.05f; /* club loudness and muffling */
 #define BEAT 21654                        /* 133 bpm */
@@ -56,16 +56,18 @@ static void makeMusic(void) {
         int beat = i / BEAT, bar = beat / 4;
         float t = (i % BEAT) / 48000.0f, n = rand() / (float)RAND_MAX * 2 - 1, hiss = n - last; last = n;
         float duck = fminf(1, t * 6);                       /* sidechain pump */
-        float v = sinf(2*PI*(46*t + 4.5f*(1 - expf(-t*28)))) * expf(-t*7) * 0.95f;
+        float v = sinf(2*PI*(46*t + 5.5f*(1 - expf(-t*28)))) * expf(-t*6) * 1.25f;
         if (bar % 8 == 7 && beat % 4 > 1) v *= 0.2f;        /* drop the kick for the build */
+        if (beat & 1) v += (hiss * 0.3f + sinf(2*PI*190*t) * 0.2f) * expf(-t*24);
         int s16 = (i % (BEAT * 4)) / step;
         float u = (i % step) / 48000.0f - ((s16 & 1) ? 0.016f : 0);        /* garage swing */
+        if (u > 0) v += hiss * expf(-u * (s16 % 4 == 2 ? 30 : 110)) * (s16 % 4 == 2 ? 0.17f : 0.07f);
         int note = line[bar & 1][s16];
         if (note && u > 0) {                                /* rubbery FM bass */
             float f = 43.65f * powf(2, (note == 1 ? 0 : note) / 12.0f), env = expf(-u * 14);
             float a = 2*PI*f*(u + 0.004f * (1 - expf(-u * 60)));
             float bass = sinf(a + (1 + 5 * env) * sinf(a * (bar % 4 == 3 ? 2 : 1)));
-            v += fmaxf(-0.7f, fminf(0.7f, bass * 1.6f)) * duck * expf(-u * 5) * 0.75f;
+            v += fmaxf(-0.85f, fminf(0.85f, bass * 2.4f)) * duck * expf(-u * 4) * 1.35f;
         }
         if ((s16 == 3 || s16 == 6 || s16 == 11) && bar % 4 >= 2)          /* organ stabs */
             v += (sinf(2*PI*349*u) + sinf(2*PI*415*u) + sinf(2*PI*523*u) + sinf(2*PI*698*u) * 0.5f) * expf(-u*18) * 0.11f * duck;
@@ -73,6 +75,7 @@ static void makeMusic(void) {
             float ph = fmodf(t * (260 - 90 * t), 1);
             v += sinf(2*PI*ph*3) * expf(-ph*4) * expf(-t*9) * fminf(1, t*60) * 0.35f;
         }
+        if (bar % 8 == 7 && beat % 4 > 1) v += hiss * expf(-((i % (step / 2)) / 48000.0f) * 90) * 0.25f;   /* snare roll */
         mus[i] = (short)(tanhf(v * 1.15f) * 22000);
     }
 }
@@ -107,19 +110,10 @@ static void makeSounds(void) {
         v[S_CLICK] = n * expf(-t * 250) * 0.6f + (t > 0.12f ? n * expf(-(t - 0.12f) * 200) * 0.6f : 0);
         v[S_BOOM] = (low * 3 + sinf(2*PI*(70*t - 50*t*t))) * expf(-t * 8);
         static const float note[5] = {523, 659, 784, 1047, 1319};
-        v[S_CHEST] = low * expf(-t * 14) * 1.5f;                      /* lid thud, then rising sparkle */
-        for (int k = 0; k < 5; k++) {
-            float u = t - 0.07f * k;
-            if (u > 0) v[S_CHEST] += (sinf(2*PI*note[k]*u) + 0.3f * sinf(4*PI*note[k]*u)) * expf(-u * 6) * 0.17f;
-        }
         float swell = sinf(PI * t);
-        v[S_HUM] = (sinf(2*PI*523*t) + sinf(2*PI*787*t) + sinf(2*PI*1049*t)) * swell * (0.6f + 0.4f * sinf(2*PI*9*t)) * 0.12f;
         float ph = 2*PI*(95*t - 18*t*t) + 2.5f * sinf(2*PI*6*t);
-        v[S_GROAN] = (sinf(ph) + 0.6f * sinf(2*ph) + 0.4f * sinf(5*ph) + low * 2) * swell * 0.3f;
-        v[S_DIE] = (sinf(2*PI*(220*t - 110*t*t)) + 0.5f * sinf(2*PI*(440*t - 220*t*t)) + low * 3) * expf(-t * 4) * 0.35f;
         v[S_GULP] = sinf(2*PI*(300*t + 500*t*t)) * fabsf(sinf(PI*5*t)) * (1 - t) * 0.5f;
         v[S_DING] = (sinf(2*PI*1568*t) + sinf(2*PI*2093*t)) * expf(-t * 4) * 0.25f;
-        v[S_STEP] = low * expf(-t * 45) * 1.6f;
         v[S_RELOAD] = n * (expf(-t * 90) + (t > 0.3f ? expf(-(t - 0.3f) * 90) : 0)
                     + (t > 0.65f ? expf(-(t - 0.65f) * 60) : 0)) * 0.35f;
         for (int k = 0; k < S_COUNT; k++)
@@ -286,6 +280,34 @@ static void building(int cx, int cz, int w, int d, float h) {
     }
 }
 
+
+/* Posh multi-floor hotel with enterable lobby and elevator */
+static float elevY[4];
+static int elevTarget[4];
+static int hotelCount;
+static void hotel(int cx, int cz, int floors) {
+    int id = hotelCount < 4 ? hotelCount++ : 0;
+    float hx = 5, hz = 5, x = cx * 2 + hx, z = cz * 2 + hz;
+    float h = floors * 3.2f + 4;
+    for (int i = cx * 2; i < (cx + 6) * 2; i++)
+        for (int j = cz * 2; j < (cz + 6) * 2; j++) {
+            int interior = (i >= (int)x - 4 && i <= (int)x + 4 && j >= (int)z - 4 && j <= (int)z + 4);
+            height[i][j] = interior ? 0 : h;
+        }
+    model(0, 0, 0);
+    box(x, h * 0.5f, z, hx, h * 0.5f, hz, RGB(240, 235, 230));
+    flat(x - 4.5f, z - 4.5f, x + 4.5f, z + 4.5f, 0.05f, RGB(180, 160, 140));
+    box(x - 2, 0.4f, z - 1, 0.8f, 0.4f, 0.4f, RGB(120, 80, 60));
+    box(x + 1, 0.35f, z + 2, 0.5f, 0.35f, 0.5f, RGB(160, 140, 120));
+    for (int f = 1; f <= floors; f++) {
+        float fy = f * 3.2f;
+        flat(x - 4.2f, z - 4.2f, x + 4.2f, z + 4.2f, fy, RGB(200, 185, 165));
+        box(x + 3.2f, fy + 1.5f, z, 0.3f, 1.4f, 1.2f, RGB(80, 80, 90));
+    }
+    float ey = elevY[id];
+    box(x + 3.2f, ey + 1.0f, z, 0.9f, 1.0f, 0.9f, RGB(220, 210, 190));
+    box(x + 3.2f, ey + 1.6f, z, 0.85f, 0.05f, 0.85f, RGB(180, 160, 120));
+}
 static void tower(int x, int z, int h);
 /* a solid box that also blocks movement up to its top */
 static void prop(int x0, int z0, int x1, int z1, float y0, float h, unsigned c) {
@@ -474,7 +496,7 @@ static void city(void) {
                     building(cx + 5, cz + 9, 6, 2, 4.5f);
                 } else {
                     int h = 7 + rand() % 12;
-                    building(cx + 5, cz + 5, 6, 6, h); tower(cx * 2, cz * 2, h);
+                    hotel(cx + 5, cz + 5, 4);
                 }
             }
             palm(x + 8.6f, z + 8.6f); palm(x + 23.4f, z + 23.4f);
@@ -933,7 +955,7 @@ static void ball(float x, float y, float z, float r, unsigned c) {
 }
 /* women's torso front: rounded shape, with skin showing above a scoop neckline */
 static void chestFront(float cx, unsigned skin, unsigned wear, int glam) {
-    int W = sides > 16 ? 32 : (sides > 10 ? 20 : 12), H = sides > 16 ? 32 : (sides > 10 ? 20 : 12);
+    int W = sides > 6 ? 16 : 8, H = sides > 6 ? 16 : 8;
     float low = glam ? 1.385f : 1.41f;
     for (int i = 0; i < W; i++)
         for (int j = 0; j < H; j++) {
@@ -979,8 +1001,8 @@ static void zombie(const Zombie *e, int i) {
         tube(l, 0.50f, step * 0.7f, 0.065f * b, l, 0.93f, 0, 0.095f * b, 1, legs);
         tube(l, 0.07f, step, 0.045f * b, l, 0.52f, step * 0.7f, 0.07f * b, 1, legs);
         tube(l, 0.05f, step - 0.05f, 0.06f, l, 0.04f, step + 0.19f, 0.04f, 0.7f, shoes);
-        tube(a, 1.50f, 0.11f, 0.055f * b, a + s * 0.04f, 1.36f + dance * 0.1f, 0.30f, 0.042f * b, 1, man ? wear : (topless ? skin : skin));
-        tube(a + s * 0.04f, 1.36f + dance * 0.1f, 0.30f, 0.042f * b, a, 1.34f + arm + dance * 0.5f, 0.66f - dance * 0.3f, 0.028f, 1, man ? wear : (topless ? skin : skin));
+        tube(a, 1.50f, 0.11f, 0.055f * b, a + s * 0.04f, 1.36f + dance * 0.1f, 0.30f, 0.042f * b, 1, man ? wear : skin);
+        tube(a + s * 0.04f, 1.36f + dance * 0.1f, 0.30f, 0.042f * b, a, 1.34f + arm + dance * 0.5f, 0.66f - dance * 0.3f, 0.028f, 1, man ? wear : skin);
         tube(a, 1.34f + arm + dance * 0.5f, 0.65f - dance * 0.3f, 0.032f, a, 1.33f + arm + dance * 0.62f, 0.77f - dance * 0.32f, 0.02f, 0.6f, skin);
         if (!man) {            /* fitted top has a bust shape; face-framing hair */
             tube(s * 0.14f + x, 1.55f, 0.20f, 0.03f, s * 0.13f + x, 1.93f, 0.22f, 0.05f, 1, hair);
@@ -988,16 +1010,11 @@ static void zombie(const Zombie *e, int i) {
         box(s * 0.05f + x, 1.815f, 0.308f, 0.016f, 0.015f, 0.006f, RGB(8,8,10));   /* black eyes */
     }
     tube(0, 0.86f, 0.02f, man ? 0.19f : 0.205f, 0, 1.04f, 0.04f, man ? 0.18f : 0.135f, 0.68f, man ? legs : wear);
-    if (!man && !(k & 1)) tube(0, 0.70f, 0.02f, 0.21f, 0, 0.95f, 0.02f, 0.19f, 0.7f, (topless && !man ? skin : wear));
-    tube(0, 1.03f, 0.04f, man ? 0.18f : 0.13f, x, 1.29f, 0.09f, man ? 0.2f : 0.14f, 0.65f, man ? wear : (topless ? skin : skin));
-    tube(x, 1.28f, 0.09f, man ? 0.2f : 0.155f, x, 1.46f, 0.11f, 0.2f * b, 0.68f, (topless && !man ? skin : wear));
+    if (!man && !(k & 1)) tube(0, 0.70f, 0.02f, 0.21f, 0, 0.95f, 0.02f, 0.19f, 0.7f, wear);
+    tube(0, 1.03f, 0.04f, man ? 0.18f : 0.13f, x, 1.29f, 0.09f, man ? 0.2f : 0.14f, 0.65f, man ? wear : skin);
+    tube(x, 1.28f, 0.09f, man ? 0.2f : 0.155f, x, 1.46f, 0.11f, 0.2f * b, 0.68f, wear);
     if (!man) chestFront(x, skin, wear, glam);
-    if (sides > 12) {
-        /* extra torso volume and hip shape */
-        tube(x, 1.15f, 0.06f, 0.16f, x, 1.35f, 0.10f, 0.19f, 0.7f, topless ? skin : wear);
-        tube(x, 0.95f, 0.03f, 0.17f, x, 1.12f, 0.05f, 0.15f, 0.75f, topless ? skin : wear);
-    }
-    tube(x, 1.46f, 0.11f, 0.2f * b, x, 1.57f, 0.12f, 0.085f, 0.6f, man ? wear : (topless ? skin : skin));
+    tube(x, 1.46f, 0.11f, 0.2f * b, x, 1.57f, 0.12f, 0.085f, 0.6f, man ? wear : skin);
     tube(x, 1.55f, 0.13f, 0.048f * b, x, 1.69f, 0.17f, 0.046f * b, 1, skin);
     {   /* rounded skull, jaw and chin */
         static const float Y[6] = {1.66f, 1.71f, 1.77f, 1.85f, 1.91f, 1.945f}, Rm[6] = {0.085f, 0.12f, 0.135f, 0.138f, 0.112f, 0.05f};
@@ -1007,7 +1024,7 @@ static void zombie(const Zombie *e, int i) {
     if (sides > 5)
         for (int s = -1; s <= 1; s += 2) {
             ball(x + s * 0.136f, 1.795f, 0.17f, 0.026f, skin);                                  /* ears */
-            ball(x + s * 0.25f * b, 1.49f, 0.11f, 0.068f * b, (topless && !man ? skin : wear));                            /* shoulders */
+            ball(x + s * 0.25f * b, 1.49f, 0.11f, 0.068f * b, wear);                            /* shoulders */
             ball(x + s * 0.11f, 0.52f, w * s * 0.126f, 0.066f * b, legs);                       /* knees */
             box(x + s * 0.052f, 1.846f, 0.306f, 0.03f, 0.006f, 0.006f, shade(hair, 0.7f));      /* brows */
             box(x + s * (0.25f * b - 0.03f), 1.34f + w * s * 0.07f + dance * 0.55f, 0.73f - dance * 0.3f, 0.012f, 0.012f, 0.035f, skin);
@@ -1034,7 +1051,7 @@ static void zombie(const Zombie *e, int i) {
         tube(x, 1.88f, 0.15f, 0.165f, x, 2.03f, 0.14f, 0.08f, 1, hair);
         tube(x - w * 0.04f, 1.30f, -0.02f, 0.11f, x, 1.93f, 0.05f, 0.165f, 0.55f, hair);
     }
-    box(x, 1.775f, 0.315f, 0.018f, 0.032f, 0.014f, shade(skin, 0.90f));         /* nose */
+    box(x, 1.775f, 0.312f, 0.016f, 0.028f, 0.012f, shade(skin, 0.92f));         /* nose */
     if (sides > 4)
         box(x, 1.722f, 0.29f, 0.04f, 0.011f, 0.008f, man ? RGB(150,85,75) : RGB(205,70,90));
     if (sides > 8 && !mannequin) {                      /* close-up detail */
@@ -1084,7 +1101,7 @@ static void clubbers(float t, float d2) {
         e.y = dance * 0.06f;
         sides = d2 < 100 ? 20 : 12;
         zombie(&e, c[i].who);
-topless = 0;
+        topless = 0;
     }
     dance = 0;
 }
@@ -1235,6 +1252,15 @@ int main(void) {
             if (ride <= 0 && (hit & SCE_CTRL_CROSS) && py <= under(px, pz) + 0.01f) vy = 4.5f;
             vy -= 13 * dt; py += vy * dt;
             if (py <= under(px, pz)) { py = under(px, pz); vy = 0; }
+            for (int hi = 0; hi < hotelCount; hi++) {
+                float target = elevTarget[hi] * 3.2f;
+                elevY[hi] += (target - elevY[hi]) * 0.08f;
+                if (fabsf(px - (hi * 24 + 14)) < 1.2f && fabsf(pz - (hi * 24 + 14)) < 1.2f && fabsf(py - elevY[hi] - 1.0f) < 0.4f) {
+                    py = elevY[hi] + 1.0f;
+                    if (hit & SCE_CTRL_UP) elevTarget[hi] = fminf(elevTarget[hi] + 1, 4);
+                    if (hit & SCE_CTRL_DOWN) elevTarget[hi] = fmaxf(elevTarget[hi] - 1, 0);
+                }
+            }
 
             /* cars: square gets in and out */
             if (drive >= 0) {
@@ -1304,7 +1330,7 @@ int main(void) {
                 if (!chest[i].open && dx * dx + dz * dz < 4 && fabsf(chest[i].y - py) < 1) near = i;
             }
             if (near >= 0 && (hit & SCE_CTRL_SQUARE)) {
-                chest[near].open = 1; hit &= ~SCE_CTRL_SQUARE; play(S_CHEST);
+                chest[near].open = 1; hit &= ~SCE_CTRL_SQUARE; 
                 res[0] += 60; res[1] += 80; chest[near].pot = 1;
                 if (rand() & 1) meds++; else nades++;
             }
@@ -1421,7 +1447,6 @@ int main(void) {
                         if (n < 2 || clearLine(e->x, e->z, cx + 0.5f, cz + 0.5f)) { tx = cx + 0.5f; tz = cz + 0.5f; }
                     }
                 }
-                if (dist * dist < 500 && rand() % 350 == 0) playv(S_GROAN, 1 - dist * dist / 600);
                 float mx = tx - e->x, mz = tz - e->z, ml = sqrtf(mx * mx + mz * mz) + 0.001f;
                 mx /= ml; mz /= ml;
                 for (int j = 0; j < MAXZ; j++) {                              /* don't stack up */
@@ -1462,7 +1487,6 @@ int main(void) {
                     float dx = chest[i].x - px, dz = chest[i].z - pz, dy = chest[i].y - py;
                     if (!chest[i].open) best = fminf(best, dx * dx + dz * dz + dy * dy * 4);
                 }
-                if (best < 12) { playv(S_HUM, 0.22f * (1 - best / 16)); humT = 0.95f; }   /* about 3 m */
             }
             if (health <= 0) dead = 1;
         }
@@ -1495,7 +1519,7 @@ int main(void) {
             if (zed[i].hp <= 0 && zed[i].die <= 0) continue;
             float dx = zed[i].x - px, dz = zed[i].z - pz, d2 = dx * dx + dz * dz;
             if (d2 > 8100 || dx * sinf(yaw) + dz * cosf(yaw) < -3) continue;   /* not visible */
-            sides = d2 < 80 ? 24 : (d2 < 300 ? 16 : 10);
+            sides = d2 < 80 ? 24 : (d2 < 250 ? 16 : 10);
             int from = nv;
             zombie(&zed[i], i);
             if (d2 < 900) cast(dbuf, from, nv, zshad, &zs, 90000, zed[i].y);
@@ -1728,7 +1752,7 @@ int main(void) {
         if (menu) {
             static const char *names[4] = {"MIAMI", "DESERT", "TERMINAL", "NUKETOWN"};
             nv = hudAt;
-            text(300, 60, 12, "MIAMI BY DEAD", RGB(255,60,150));
+            text(300, 60, 12, "VICE DEAD", RGB(255,60,150));
             text(358, 160, 5, "CHOOSE MAP", white);
             rect(300, 420, 360, 60, RGBA(20,5,40,200));
             text(480 - (strlen(names[pick]) * 28 - 7) / 2.0f, 432, 7, names[pick], RGB(255,220,100));
