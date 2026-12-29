@@ -42,7 +42,7 @@ static int shadN, spillN;              /* path distance to the player */
 static float ox, oz, oc = 1, os, tall = 1; /* model transform */
 
 /* ---------- Sound: synthesized at startup, mixed on its own thread ---------- */
-enum { S_RIFLE, S_MP7, S_HURT, S_CLICK, S_BOOM, S_CHEST, S_HUM, S_GROAN, S_DIE, S_GULP, S_DING, S_STEP, S_GULL, S_RELOAD, S_COUNT };
+enum { S_RIFLE, S_MP7, S_HURT, S_CLICK, S_BOOM, S_CHEST, S_HUM, S_GROAN, S_DIE, S_GULP, S_DING, S_STEP, S_RELOAD, S_COUNT };
 #define SLEN 48000                      /* 1 s at 48 kHz */
 static volatile float music, tone = 0.05f; /* club loudness and muffling */
 #define BEAT 21654                        /* 133 bpm */
@@ -58,10 +58,8 @@ static void makeMusic(void) {
         float duck = fminf(1, t * 6);                       /* sidechain pump */
         float v = sinf(2*PI*(46*t + 4.5f*(1 - expf(-t*28)))) * expf(-t*7) * 0.95f;
         if (bar % 8 == 7 && beat % 4 > 1) v *= 0.2f;        /* drop the kick for the build */
-        if (beat & 1) v += (hiss * 0.3f + sinf(2*PI*190*t) * 0.2f) * expf(-t*24);
         int s16 = (i % (BEAT * 4)) / step;
         float u = (i % step) / 48000.0f - ((s16 & 1) ? 0.016f : 0);        /* garage swing */
-        if (u > 0) v += hiss * expf(-u * (s16 % 4 == 2 ? 30 : 110)) * (s16 % 4 == 2 ? 0.17f : 0.07f);
         int note = line[bar & 1][s16];
         if (note && u > 0) {                                /* rubbery FM bass */
             float f = 43.65f * powf(2, (note == 1 ? 0 : note) / 12.0f), env = expf(-u * 14);
@@ -75,7 +73,6 @@ static void makeMusic(void) {
             float ph = fmodf(t * (260 - 90 * t), 1);
             v += sinf(2*PI*ph*3) * expf(-ph*4) * expf(-t*9) * fminf(1, t*60) * 0.35f;
         }
-        if (bar % 8 == 7 && beat % 4 > 1) v += hiss * expf(-((i % (step / 2)) / 48000.0f) * 90) * 0.25f;   /* snare roll */
         mus[i] = (short)(tanhf(v * 1.15f) * 22000);
     }
 }
@@ -124,7 +121,6 @@ static void makeSounds(void) {
         v[S_DING] = (sinf(2*PI*1568*t) + sinf(2*PI*2093*t)) * expf(-t * 4) * 0.25f;
         v[S_STEP] = low * expf(-t * 45) * 1.6f;
         float cry = fmodf(t, 0.33f);
-        v[S_GULL] = sinf(2*PI*(1500*cry - 1100*cry*cry) + sinf(2*PI*35*t)) * sinf(PI*cry/0.33f) * (1 - t) * 0.22f;
         v[S_RELOAD] = n * (expf(-t * 90) + (t > 0.3f ? expf(-(t - 0.3f) * 90) : 0)
                     + (t > 0.65f ? expf(-(t - 0.65f) * 60) : 0)) * 0.35f;
         for (int k = 0; k < S_COUNT; k++)
