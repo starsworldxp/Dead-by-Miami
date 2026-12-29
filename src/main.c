@@ -253,40 +253,43 @@ static void number(float x, float y, float s, int v, unsigned c) {
 typedef struct { float x, z, yaw, t, hit, atk, die; int hp; } Zombie;
 static Zombie zed[MAXZ];
 
+/* Infected Miami party crowd: adult women, several skin tones and outfits */
 static void zombie(const Zombie *e, int i) {
-    static const unsigned shirts[4] = {RGB(170,55,75), RGB(45,115,130), RGB(85,70,110), RGB(190,170,140)};
-    static const unsigned skins[3] = {RGB(130,170,100), RGB(150,165,140), RGB(105,145,105)};
-    unsigned skin = skins[i % 3], shirt = shirts[i % 4];
-    if (e->hit > 0) skin = shirt = RGB(255,235,235);
-    unsigned dark = shade(skin, 0.6f), pants = RGB(45,45,72), blood = RGB(120,10,20);
+    static const unsigned skins[4] = {RGB(245,195,165), RGB(215,155,110), RGB(175,115,80), RGB(125,80,58)};
+    static const unsigned tops[5] = {RGB(255,45,150), RGB(30,220,235), RGB(245,245,250), RGB(150,70,235), RGB(35,30,45)};
+    static const unsigned hairs[4] = {RGB(35,25,30), RGB(245,205,110), RGB(150,60,35), RGB(255,100,185)};
+    unsigned skin = skins[i % 4], top = tops[i % 5], hair = hairs[(i / 2) % 4];
+    unsigned bottom = tops[(i + 3) % 5], boots = i % 3 ? RGB(35,28,40) : RGB(240,240,245);
+    if (e->hit > 0) skin = top = bottom = RGB(255,255,255);
     float w = sinf(e->t * 7), sway = sinf(e->t * 3.5f) * 0.05f;
     model(e->x, e->z, e->yaw);
     tall = e->hp > 0 ? 1 : fmaxf(0.08f, e->die / 0.6f);          /* collapse */
     for (int s = -1; s <= 1; s += 2) {
-        float step = w * s * 0.2f, arm = w * s * 0.07f;
-        box(s * 0.16f, 0.64f, step * 0.5f, 0.11f, 0.24f, 0.12f, pants);          /* thigh */
-        box(s * 0.16f, 0.24f, step, 0.085f, 0.2f, 0.09f, shade(pants, 0.8f));    /* shin */
-        box(s * 0.16f, 0.06f, step + 0.06f, 0.1f, 0.06f, 0.17f, RGB(35,25,30));  /* shoe */
-        box(s * 0.39f + sway, 1.36f, 0.19f, 0.11f, 0.11f, 0.16f, shirt);         /* sleeve */
-        box(s * 0.38f + sway, 1.32f + arm, 0.5f, 0.07f, 0.07f, 0.2f, skin);      /* forearm */
-        box(s * 0.37f + sway, 1.30f + arm, 0.74f, 0.085f, 0.04f, 0.07f, dark);   /* hand */
-        for (int f = -1; f <= 1; f++)
-            box(s * 0.37f + f * 0.05f + sway, 1.27f + arm, 0.85f, 0.014f, 0.014f, 0.05f, dark);
-        box(s * 0.08f + sway, 1.81f, 0.385f, 0.048f, 0.038f, 0.008f, RGB(30,10,20));   /* socket */
-        box(s * 0.08f + sway, 1.81f, 0.397f, 0.026f, 0.018f, 0.006f, RGB(255,210,40)); /* eye */
+        float step = w * s * 0.18f, arm = w * s * 0.07f;
+        box(s * 0.12f, 0.69f, step * 0.5f, 0.085f, 0.21f, 0.095f, skin);          /* thigh */
+        box(s * 0.12f, 0.29f, step, 0.072f, 0.21f, 0.08f, boots);                 /* tall boot */
+        box(s * 0.12f, 0.05f, step + 0.05f, 0.08f, 0.05f, 0.14f, boots);
+        box(s * 0.30f + sway, 1.39f, 0.15f, 0.06f, 0.07f, 0.14f, i & 1 ? top : skin);  /* upper arm */
+        box(s * 0.30f + sway, 1.35f + arm, 0.45f, 0.048f, 0.048f, 0.19f, skin);   /* forearm */
+        box(s * 0.30f + sway, 1.34f + arm, 0.68f, 0.055f, 0.03f, 0.06f, skin);    /* hand */
+        box(s * 0.30f + sway, 1.34f + arm, 0.75f, 0.045f, 0.015f, 0.02f, tops[0]); /* nails */
+        box(s * 0.07f + sway, 1.82f, 0.335f, 0.038f, 0.022f, 0.006f, RGB(255,60,200)); /* glowing eyes */
+        box(s * 0.175f + sway, 1.71f, 0.22f, 0.012f, 0.045f, 0.03f, RGB(255,200,60));  /* hoops */
     }
-    box(0, 0.93f, 0.02f, 0.24f, 0.09f, 0.15f, pants);                /* hips */
-    box(0, 1.14f, 0.07f, 0.23f, 0.14f, 0.15f, shade(shirt, 0.75f));  /* waist */
-    box(sway, 1.39f, 0.13f, 0.31f, 0.15f, 0.19f, shirt);             /* hunched chest */
-    box(0.09f + sway, 1.34f, 0.325f, 0.11f, 0.1f, 0.006f, blood);    /* wound + ribs */
-    for (int r = 0; r < 3; r++)
-        box(0.09f + sway, 1.28f + r * 0.055f, 0.333f, 0.09f, 0.011f, 0.006f, RGB(225,215,190));
-    box(sway, 1.58f, 0.18f, 0.09f, 0.07f, 0.09f, dark);              /* neck */
-    box(sway, 1.80f, 0.19f, 0.18f, 0.18f, 0.19f, skin);              /* skull */
-    box(sway, 1.99f, 0.17f, 0.19f, 0.04f, 0.2f, i & 1 ? RGB(40,30,35) : RGB(120,85,60));
-    box(sway, 1.68f, 0.384f, 0.11f, 0.045f, 0.008f, RGB(45,0,10));   /* open mouth */
-    box(sway, 1.71f, 0.394f, 0.085f, 0.012f, 0.006f, RGB(235,225,190));
-    box(sway, 1.60f - fabsf(w) * 0.03f, 0.27f, 0.13f, 0.04f, 0.12f, dark); /* jaw */
+    box(0, 0.94f, 0.02f, 0.21f, 0.09f, 0.13f, bottom);               /* shorts */
+    if (i % 3 == 0) box(0, 0.84f, 0.02f, 0.23f, 0.09f, 0.15f, bottom);  /* or a skirt */
+    box(0, 1.05f, 0.04f, 0.19f, 0.022f, 0.125f, RGB(255,200,60));    /* belt */
+    box(0, 1.17f, 0.06f, 0.15f, 0.11f, 0.095f, skin);                /* midriff */
+    box(sway, 1.37f, 0.10f, 0.22f, 0.10f, 0.13f, top);               /* crop top */
+    box(sway, 1.52f, 0.12f, 0.23f, 0.05f, 0.12f, skin);              /* shoulders */
+    box(sway, 1.62f, 0.15f, 0.065f, 0.06f, 0.065f, skin);            /* neck */
+    box(sway, 1.81f, 0.17f, 0.15f, 0.16f, 0.16f, skin);              /* head */
+    box(sway, 1.985f, 0.15f, 0.18f, 0.045f, 0.19f, hair);            /* hair: top */
+    box(sway, 1.72f, -0.02f, 0.18f, 0.25f, 0.05f, hair);             /* back */
+    for (int s = -1; s <= 1; s += 2)
+        box(s * 0.165f + sway, 1.80f, 0.13f, 0.025f, 0.17f, 0.12f, hair); /* sides */
+    if (i & 1) box(sway - w * 0.06f, 1.43f, -0.07f, 0.09f, 0.22f, 0.04f, hair); /* long ends */
+    box(sway, 1.72f, 0.335f, 0.052f, 0.018f, 0.006f, RGB(215,30,85)); /* lips */
     tall = 1;
 }
 
