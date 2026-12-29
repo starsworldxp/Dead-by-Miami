@@ -1,0 +1,31 @@
+name: Build VPK
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Compile with VitaSDK
+        run: |
+          docker run --rm -v "$PWD:/workspace" -w /workspace vitasdk/vitasdk:2026.08 \
+            sh -c '
+              git clone https://github.com/Rinnegatamante/vitaGL.git &&
+              cd vitaGL &&
+              make install &&
+              cd /workspace &&
+              cmake -S . -B build &&
+              cmake --build build
+            '
+
+      - name: Upload VPK
+        uses: actions/upload-artifact@v6
+        with:
+          name: vita-arena-vpk
+          path: build/*.vpk
+          if-no-files-found: error
