@@ -220,6 +220,7 @@ static void palm(float x, float z) {
             RGB(110 + (i & 1) * 25, 70, 55));
     float tx = lean * 8, ty = 5.9f;
     for (int i = 0; i < 7; i++) {
+    for (int i = 0; i < 7; i++) {
         float a = i * 2 * PI / 7, c = cosf(a), s = sinf(a);
         unsigned g = RGB(20, 100 + (i & 1) * 35, 80);
         local(tx, ty, 0, g); local(tx + c * 1.5f - s * 0.45f, ty + 0.5f, s * 1.5f + c * 0.45f, g);
@@ -895,6 +896,7 @@ static Zombie zed[MAXZ];
 
 static int mannequin;
 static float dance;                     /* raises arms for clubbers */
+static int topless;
 static int sides = 8;                   /* fewer for distant zombies */
 /* Smooth-lit tapered tube from a to b. depth squashes the cross-section. */
 static void tube(float ax, float ay, float az, float ar, float bx, float by, float bz, float br,
@@ -949,7 +951,7 @@ static void chestFront(float cx, unsigned skin, unsigned wear, int glam) {
                 float n = fminf(1, fabsf(u) / 0.125f), neck = low + (1.49f - low) * n * n;
                 float cleft = expf(-u*u / 0.00018f) * (y > 1.33f && y < 1.43f ? 1 : 0);
                 float light = 0.86f + 0.2f * bump - 0.22f * cleft - (y < 1.34f ? 0.12f * bump : 0);
-                unsigned col = y > neck ? skin : wear;
+                unsigned col = (topless || y > neck) ? skin : wear;
                 float r = (col & 255) * light, g = ((col >> 8) & 255) * light, bl = ((col >> 16) & 255) * light;
                 c[k] = RGB(fminf(r,255), fminf(g,255), fminf(bl,255));
                 p[k][0] = cx + u; p[k][1] = y; p[k][2] = z;
@@ -979,8 +981,8 @@ static void zombie(const Zombie *e, int i) {
         tube(l, 0.50f, step * 0.7f, 0.065f * b, l, 0.93f, 0, 0.095f * b, 1, legs);
         tube(l, 0.07f, step, 0.045f * b, l, 0.52f, step * 0.7f, 0.07f * b, 1, legs);
         tube(l, 0.05f, step - 0.05f, 0.06f, l, 0.04f, step + 0.19f, 0.04f, 0.7f, shoes);
-        tube(a, 1.50f, 0.11f, 0.055f * b, a + s * 0.04f, 1.36f + dance * 0.1f, 0.30f, 0.042f * b, 1, man ? wear : skin);
-        tube(a + s * 0.04f, 1.36f + dance * 0.1f, 0.30f, 0.042f * b, a, 1.34f + arm + dance * 0.5f, 0.66f - dance * 0.3f, 0.028f, 1, man ? wear : skin);
+        tube(a, 1.50f, 0.11f, 0.055f * b, a + s * 0.04f, 1.36f + dance * 0.1f, 0.30f, 0.042f * b, 1, man ? wear : (topless ? skin : skin));
+        tube(a + s * 0.04f, 1.36f + dance * 0.1f, 0.30f, 0.042f * b, a, 1.34f + arm + dance * 0.5f, 0.66f - dance * 0.3f, 0.028f, 1, man ? wear : (topless ? skin : skin));
         tube(a, 1.34f + arm + dance * 0.5f, 0.65f - dance * 0.3f, 0.032f, a, 1.33f + arm + dance * 0.62f, 0.77f - dance * 0.32f, 0.02f, 0.6f, skin);
         if (!man) {            /* fitted top has a bust shape; face-framing hair */
             tube(s * 0.14f + x, 1.55f, 0.20f, 0.03f, s * 0.13f + x, 1.93f, 0.22f, 0.05f, 1, hair);
@@ -988,11 +990,11 @@ static void zombie(const Zombie *e, int i) {
         box(s * 0.05f + x, 1.815f, 0.308f, 0.016f, 0.015f, 0.006f, RGB(8,8,10));   /* black eyes */
     }
     tube(0, 0.86f, 0.02f, man ? 0.19f : 0.205f, 0, 1.04f, 0.04f, man ? 0.18f : 0.135f, 0.68f, man ? legs : wear);
-    if (!man && !(k & 1)) tube(0, 0.70f, 0.02f, 0.21f, 0, 0.95f, 0.02f, 0.19f, 0.7f, wear);
-    tube(0, 1.03f, 0.04f, man ? 0.18f : 0.13f, x, 1.29f, 0.09f, man ? 0.2f : 0.14f, 0.65f, man ? wear : skin);
-    tube(x, 1.28f, 0.09f, man ? 0.2f : 0.155f, x, 1.46f, 0.11f, 0.2f * b, 0.68f, wear);
+    if (!man && !(k & 1)) tube(0, 0.70f, 0.02f, 0.21f, 0, 0.95f, 0.02f, 0.19f, 0.7f, (topless && !man ? skin : wear));
+    tube(0, 1.03f, 0.04f, man ? 0.18f : 0.13f, x, 1.29f, 0.09f, man ? 0.2f : 0.14f, 0.65f, man ? wear : (topless ? skin : skin));
+    tube(x, 1.28f, 0.09f, man ? 0.2f : 0.155f, x, 1.46f, 0.11f, 0.2f * b, 0.68f, (topless && !man ? skin : wear));
     if (!man) chestFront(x, skin, wear, glam);
-    tube(x, 1.46f, 0.11f, 0.2f * b, x, 1.57f, 0.12f, 0.085f, 0.6f, man ? wear : skin);
+    tube(x, 1.46f, 0.11f, 0.2f * b, x, 1.57f, 0.12f, 0.085f, 0.6f, man ? wear : (topless ? skin : skin));
     tube(x, 1.55f, 0.13f, 0.048f * b, x, 1.69f, 0.17f, 0.046f * b, 1, skin);
     {   /* rounded skull, jaw and chin */
         static const float Y[6] = {1.66f, 1.71f, 1.77f, 1.85f, 1.91f, 1.945f}, Rm[6] = {0.085f, 0.12f, 0.135f, 0.138f, 0.112f, 0.05f};
@@ -1002,7 +1004,7 @@ static void zombie(const Zombie *e, int i) {
     if (sides > 5)
         for (int s = -1; s <= 1; s += 2) {
             ball(x + s * 0.136f, 1.795f, 0.17f, 0.026f, skin);                                  /* ears */
-            ball(x + s * 0.25f * b, 1.49f, 0.11f, 0.068f * b, wear);                            /* shoulders */
+            ball(x + s * 0.25f * b, 1.49f, 0.11f, 0.068f * b, (topless && !man ? skin : wear));                            /* shoulders */
             ball(x + s * 0.11f, 0.52f, w * s * 0.126f, 0.066f * b, legs);                       /* knees */
             box(x + s * 0.052f, 1.846f, 0.306f, 0.03f, 0.006f, 0.006f, shade(hair, 0.7f));      /* brows */
             box(x + s * (0.25f * b - 0.03f), 1.34f + w * s * 0.07f + dance * 0.55f, 0.73f - dance * 0.3f, 0.012f, 0.012f, 0.035f, skin);
@@ -1072,12 +1074,14 @@ static void clubbers(float t, float d2) {
     for (int i = 0; i < 16; i++)                                  /* raining cash */
         box(clubX + 3 + (i * 37 % 70) * 0.1f, 4.5f - fmodf(t * 0.8f + i * 0.29f, 4.4f),
             clubZ + 8 + (i * 23 % 40) * 0.1f, 0.09f, 0.008f, 0.05f, RGB(130,220,140));
+    topless = 1;
     for (int i = 0; i < 7; i++) {
         Zombie e = {clubX + c[i].x, clubZ + c[i].z, c[i].yaw, t * 0.6f + i, 0, 0, 0, 0, 1};
         dance = 0.5f + 0.5f * sinf(t * 2 * PI * 2.217f + i);
         e.y = dance * 0.06f;
         sides = d2 < 144 ? 8 : 5;
         zombie(&e, c[i].who);
+topless = 0;
     }
     dance = 0;
 }
