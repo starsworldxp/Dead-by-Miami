@@ -3,6 +3,8 @@
  * Cross jump | Circle sprint | Triangle swap gun | Start pause */
 #include <vitaGL.h>
 #include <psp2/ctrl.h>
+#include <psp2/audioout.h>
+#include <psp2/kernel/threadmgr.h>
 #include <psp2/kernel/processmgr.h>
 #include <math.h>
 #include <stdlib.h>
@@ -21,6 +23,50 @@ static int nv, cap = 80000;
 static float height[N][N];          /* >0 where a building stands */
 static int flow[N][N];              /* path distance to the player */
 static float ox, oz, oc = 1, os, tall = 1; /* model transform */
+
+/* ---------- Sound: synthesized at startup, mixed on its own thread ---------- */
+enum { S_RIFLE, S_MP7, S_HURT, S_CLICK, S_COUNT };
+#define SLEN 24000                      /* 0.5 s at 48 kHz */
+static short snd[S_COUNT][SLEN];
+static struct { const short *d; volatile int pos; } voice[8];
+
+static void play(int id) {
+    static int v;
+    voice[v].pos = SLEN;                /* stop before swapping the sample */
+    voice[v].d = snd[id];
+    voice[v].pos = 0;
+    v = (v + 1) % 8;
+}
+static void makeSounds(void) {
+    float low = 0;
+    for (int i = 0; i < SLEN; i++) {
+        float t = i / 48000.0f, n = rand() / (float)RAND_MAX * 2 - 1;
+        low += (n - low) * 0.12f;
+        float v[S_COUNT];
+        v[S_RIFLE] = (n * 0.45f + low * 1.6f) * expf(-t * 22) + sinf(2*PI*(110*t - 80*t*t)) * expf(-t * 18) * 0.7f;
+        v[S_MP7] = (n * 0.55f + low) * expf(-t * 38) + sinf(2*PI*180*t) * expf(-t * 35) * 0.4f;
+        /* glassy shield crack plus a body thud */
+        v[S_HURT] = (sinf(2*PI*2100*t) + sinf(2*PI*3170*t) + sinf(2*PI*4430*t)) * 0.16f * expf(-t * 11)
+                  + n * 0.5f * expf(-t * 40) + sinf(2*PI*(190*t - 170*t*t)) * expf(-t * 9) * 0.7f;
+        v[S_CLICK] = n * expf(-t * 250) * 0.6f + (t > 0.12f ? n * expf(-(t - 0.12f) * 200) * 0.6f : 0);
+        for (int k = 0; k < S_COUNT; k++)
+            snd[k][i] = (short)(fmaxf(-1, fminf(1, v[k])) * 22000);
+    }
+}
+static int audioThread(SceSize args, void *argp) {
+    static short out[2][256];
+    int port = sceAudioOutOpenPort(SCE_AUDIO_OUT_PORT_TYPE_MAIN, 256, 48000, SCE_AUDIO_OUT_MODE_MONO);
+    for (int b = 0;; b ^= 1) {
+        for (int i = 0; i < 256; i++) {
+            int mix = 0;
+            for (int v = 0; v < 8; v++)
+                if (voice[v].d && voice[v].pos < SLEN) mix += voice[v].d[voice[v].pos++];
+            out[b][i] = mix > 32767 ? 32767 : (mix < -32768 ? -32768 : mix);
+        }
+        sceAudioOutOutput(port, out[b]);
+    }
+    return 0;
+}
 
 static void add(float x, float y, float z, unsigned c) {
     if (nv < cap) { Vert v = {x, y, z, c}; buf[nv++] = v; }
@@ -256,6 +302,9 @@ int main(void) {
     vglInitExtended(0x100000, 960, 544, 0x1000000, SCE_GXM_MULTISAMPLE_2X);
     sceCtrlSetSamplingMode(SCE_CTRL_MODE_ANALOG);
 
+    makeSounds();
+    SceUID th = sceKernelCreateThread("audio", audioThread, 0x10000100, 0x10000, 0, 0, NULL);
+    sceKernelStartThread(th, 0, NULL);
     int gun = 0, paused = 0, choice = 0, mags[2], res[2];
     float hitX = 0, hitZ = 0, hitT = 0;     /* where the last damage came from */
     city();
@@ -328,7 +377,7 @@ int main(void) {
             /* weapon */
             cool -= dt; hitT -= dt;
             int size = gun ? 40 : 30;
-            if (hit & SCE_CTRL_TRIANGLE) { gun ^= 1; reload = 0; cool = 0.25f; }
+            if (hit & SCE_CTRL_TRIANGLE) { gun ^= 1; reload = 0; cool = 0.25f; play(S_CLICK); }
             else if (reload > 0) {
                 reload -= dt;
                 if (reload <= 0) {
@@ -336,9 +385,10 @@ int main(void) {
                     mags[gun] += take; res[gun] -= take;
                 }
             } else if (((hit & SCE_CTRL_SQUARE) || mags[gun] == 0) && mags[gun] < size && res[gun] > 0) {
-                reload = gun ? 1.2f : 1.5f;
+                reload = gun ? 1.2f : 1.5f; play(S_CLICK);
             } else if ((pad.buttons & SCE_CTRL_RTRIGGER) && cool <= 0 && mags[gun] > 0) {
                 mags[gun]--; cool = gun ? 0.065f : 0.11f; recoil = 1;
+                play(gun ? S_MP7 : S_RIFLE);
                 float dx = fx * cosf(pitch), dy = sinf(pitch), dz = fz * cosf(pitch);
                 float reach = 0;               /* how far before a wall or floor */
                 for (; reach < 60; reach += 0.25f) {
@@ -398,7 +448,7 @@ int main(void) {
                 if (dx * dx + dz * dz > 1.4f) walk(&e->x, &e->z, sinf(e->yaw) * s, cosf(e->yaw) * s);
                 else if (py < 1 && e->atk <= 0) {
                     health -= 14; hurt = 4; e->atk = 0.9f;
-                    hitX = e->x; hitZ = e->z; hitT = 1.2f;
+                    hitX = e->x; hitZ = e->z; hitT = 1.2f; play(S_HURT);
                 }
             }
             if (left == 0 && alive == 0) { wave++; left = 5 + wave * 3; spawnT = 5; res[0] += 90; res[1] += 120; }
