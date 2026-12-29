@@ -897,7 +897,7 @@ static Zombie zed[MAXZ];
 static int mannequin;
 static float dance;                     /* raises arms for clubbers */
 static int topless;
-static int sides = 8;                   /* fewer for distant zombies */
+static int sides = 16;                   /* fewer for distant zombies */
 /* Smooth-lit tapered tube from a to b. depth squashes the cross-section. */
 static void tube(float ax, float ay, float az, float ar, float bx, float by, float bz, float br,
                  float depth, unsigned c) {
@@ -910,7 +910,7 @@ static void tube(float ax, float ay, float az, float ar, float bx, float by, flo
         float r = (c & 255) * (0.72f + 0.42f * d), g = ((c >> 8) & 255) * (0.70f + 0.38f * d),
               b = ((c >> 16) & 255) * (0.72f + 0.30f * d);
         r += 28 * d * d * d * d; g += 26 * d * d * d * d; b += 22 * d * d * d * d;
-        float rim = powf(fmaxf(0, nx * oc + nz * os), 4); r += 45 * rim; g += 22 * rim;
+        float rim = powf(fmaxf(0, nx * oc + nz * os), 3.2f); r += 65 * rim; g += 35 * rim;
         col[i] = RGB(fminf(r,255), fminf(g,255), fminf(b,255));
         for (int e = 0; e < 2; e++) {
             float rad = e ? br : ar;
@@ -935,7 +935,7 @@ static void ball(float x, float y, float z, float r, unsigned c) {
 }
 /* women's torso front: rounded shape, with skin showing above a scoop neckline */
 static void chestFront(float cx, unsigned skin, unsigned wear, int glam) {
-    int W = sides > 6 ? 16 : 8, H = sides > 6 ? 16 : 8;
+    int W = sides > 10 ? 24 : (sides > 6 ? 16 : 10), H = sides > 10 ? 24 : (sides > 6 ? 16 : 10);
     float low = glam ? 1.385f : 1.41f;
     for (int i = 0; i < W; i++)
         for (int j = 0; j < H; j++) {
@@ -1079,7 +1079,7 @@ static void clubbers(float t, float d2) {
         Zombie e = {clubX + c[i].x, clubZ + c[i].z, c[i].yaw, t * 0.6f + i, 0, 0, 0, 0, 1};
         dance = 0.5f + 0.5f * sinf(t * 2 * PI * 2.217f + i);
         e.y = dance * 0.06f;
-        sides = d2 < 144 ? 8 : 5;
+        sides = d2 < 144 ? 16 : 8;
         zombie(&e, c[i].who);
 topless = 0;
     }
@@ -1492,7 +1492,7 @@ int main(void) {
             if (zed[i].hp <= 0 && zed[i].die <= 0) continue;
             float dx = zed[i].x - px, dz = zed[i].z - pz, d2 = dx * dx + dz * dz;
             if (d2 > 8100 || dx * sinf(yaw) + dz * cosf(yaw) < -3) continue;   /* not visible */
-            sides = d2 < 100 ? 12 : (d2 < 400 ? 7 : 5);
+            sides = d2 < 100 ? 20 : (d2 < 400 ? 12 : 8);
             int from = nv;
             zombie(&zed[i], i);
             if (d2 < 900) cast(dbuf, from, nv, zshad, &zs, 90000, zed[i].y);
@@ -1533,7 +1533,7 @@ int main(void) {
                 float dx = m[i][0] - px, dz = m[i][1] - pz, d2 = dx * dx + dz * dz;
                 if (d2 > 2500) continue;
                 Zombie q = {m[i][0], m[i][1], m[i][2], 0, 0, 0, 0, 0, 1};
-                sides = d2 < 100 ? 10 : 5; mannequin = 1; zombie(&q, i + 1); mannequin = 0;
+                sides = d2 < 100 ? 16 : 8; mannequin = 1; zombie(&q, i + 1); mannequin = 0;
             }
         }
         if (fuse > 0) { model(gx3, gz3, fuse * 9); oy = gy3; box(0, 0, 0, 0.08f, 0.1f, 0.08f, RGB(90,160,70)); }
