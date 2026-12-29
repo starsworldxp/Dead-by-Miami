@@ -23,8 +23,8 @@
 #define RGB(r,g,b) RGBA(r,g,b,255)
 
 typedef struct { float x, y, z; unsigned c; } Vert;
-static Vert sbuf[320000], dbuf[160000], *buf = sbuf;
-static int nv, cap = 320000;
+static Vert sbuf[420000], dbuf[160000], *buf = sbuf;
+static int nv, cap = 420000;
 static float height[G][G];          /* floor or obstacle height */
 static int flow[G][G];
 static struct { float x, y, z; int open, pot; } chest[CHESTS];
@@ -216,6 +216,7 @@ static void palm(float x, float z) {
     soften(buf, start, nv, shad, &shadN, 90000, 0);
 }
 
+static unsigned bcol;                   /* plain paint for the non-Miami maps */
 static void building(int cx, int cz, int w, int d, float h) {
     static const unsigned pastel[5] = {RGB(235,130,160), RGB(110,200,185), RGB(240,170,125),
                                        RGB(125,165,220), RGB(175,140,210)};
@@ -224,6 +225,7 @@ static void building(int cx, int cz, int w, int d, float h) {
         for (int j = cz * 2; j < (cz + d) * 2; j++) height[i][j] = h;
     float hx = w, hz = d, x = cx * 2 + hx, z = cz * 2 + hz;
     unsigned c = pastel[rand() % 5], n = neon[rand() % 3];
+    if (bcol) { c = bcol; n = shade(bcol, 0.7f); }
     model(0, 0, 0);
     {   /* footprint swept away from the sun */
         float x0 = x - hx, x1 = x + hx, z0 = z - hz, z1 = z + hz, a = h * SUNX, b = h * SUNZ;
@@ -486,17 +488,110 @@ static void house(int x, int z, int w, int d, unsigned c, unsigned roof) {  /* d
     box(x + w / 2.0f, 3.55f, z + d / 2.0f, w / 2.0f + 0.3f, 0.15f, d / 2.0f + 0.3f, roof);
     for (int i = 0; i < 2; i++) box(x + 2 + i * (w - 4), 1.9f, z - 0.03f, 0.8f, 0.6f, 0.04f, RGB(140,200,235));
 }
-static void arena(unsigned ground, unsigned wall) {
-    for (int i = 0; i < 24; i++)
-        for (int j = 0; j < 24; j++) { model(0, 0, 0); flat(i*3+36, j*3+36, i*3+39, j*3+39, 0, shade(ground, 0.94f + (rand() % 7) * 0.01f)); }
-    flat(-200, -200, 340, 340, -0.05f, shade(ground, 0.85f));
-    slab(40, 40, 104, 41, 3, wall); slab(40, 103, 104, 104, 3, wall);
-    slab(40, 41, 41, 103, 3, wall); slab(103, 41, 104, 103, 3, wall);
+static float noise(float x, float z) {
+    return sinf(x * 0.13f + sinf(z * 0.07f) * 2) * 0.5f + sinf(z * 0.19f - x * 0.05f) * 0.3f + sinf((x + z) * 0.41f) * 0.2f;
+}
+static float hillY(float x, float z, float amp) {
+    float dx = fmaxf(0, fmaxf(-x, x - 144)), dz = fmaxf(0, fmaxf(-z, z - 144));
+    float k = fminf(1, fmaxf(0, (sqrtf(dx * dx + dz * dz) - 8) / 60));
+    return -0.04f + k * amp * (0.7f + 0.5f * noise(x * 0.35f, z * 0.35f));
+}
+static void land(float x0, float z0, float st, unsigned c, float amp) {
+    static const int o[6][2] = {{0,0},{1,0},{1,1},{0,0},{1,1},{0,1}};
+    for (int k = 0; k < 6; k++) {
+        float x = x0 + o[k][0] * st, z = z0 + o[k][1] * st, y = amp > 0 ? hillY(x, z, amp) : 0;
+        float l = 0.95f + 0.09f * noise(x, z) + (amp > 0 ? (y - hillY(x - 6, z - 6, amp)) * 0.03f : 0);
+        add(x, y, z, shade(c, fminf(1.12f, fmaxf(0.6f, l))));
+    }
+}
+static void arena(unsigned ground, unsigned far, float amp, unsigned speck) {
+    for (int i = 0; i < 48; i++)
+        for (int j = 0; j < 48; j++) land(i * 3, j * 3, 3, ground, 0);
+    for (int x = -144; x < 288; x += 8)
+        for (int z = -144; z < 288; z += 8)
+            if (x < 0 || z < 0 || x >= 144 || z >= 144) land(x, z, 8, far, amp);
+    model(0, 0, 0);
+    for (int i = 0; i < 7000; i++) {                /* tufts and pebbles */
+        float x = rand() % 1440 * 0.1f, z = rand() % 1440 * 0.1f;
+        local(x - 0.15f, 0.02f, z, speck); local(x + 0.15f, 0.02f, z, speck); local(x, 0.22f, z + 0.1f, shade(speck, 1.15f));
+    }
+}
+static void blob(float x, float y, float z, float r, float ry, unsigned c) {
+    for (int i = 0; i < 8; i++)
+        for (int k = -2; k < 2; k++) {
+            float a = i * PI / 4, b = a + PI / 4, e = k * PI / 4, g = e + PI / 4;
+            float p[4][3] = {{x+cosf(a)*cosf(e)*r, y+sinf(e)*ry, z+sinf(a)*cosf(e)*r}, {x+cosf(b)*cosf(e)*r, y+sinf(e)*ry, z+sinf(b)*cosf(e)*r},
+                             {x+cosf(b)*cosf(g)*r, y+sinf(g)*ry, z+sinf(b)*cosf(g)*r}, {x+cosf(a)*cosf(g)*r, y+sinf(g)*ry, z+sinf(a)*cosf(g)*r}};
+            quad(p[0], p[1], p[2], p[3], shade(c, 0.82f + 0.1f * k - 0.14f * cosf(a - 0.6f)));
+        }
+}
+static void rock(int x, int z, int r) {
+    slab(x, z, x + r, z + r, r * 0.6f, RGB(165,130,95));
+    model(0, 0, 0); blob(x + r * 0.5f, r * 0.45f, z + r * 0.5f, r * 0.8f, r * 0.6f, RGB(180,145,105));
+}
+static void tree(int x, int z) {
+    int start = nv;
+    prop(x, z, x + 1, z + 1, 0, 2.4f, RGB(115,80,55));
+    model(0, 0, 0);
+    blob(x + 0.5f, 3.6f, z + 0.5f, 2, 1.6f, RGB(75,150,70));
+    blob(x + 1.2f, 4.5f, z + 0.2f, 1.3f, 1.2f, RGB(95,170,75));
+    cast(buf, start, nv, shad, &shadN, 90000, 0);
+}
+static void drum(int x, int z, int r, float h, unsigned c) {       /* storage tank */
+    int start = nv;
+    for (int i = x - r; i < x + r; i++)
+        for (int j = z - r; j < z + r; j++) height[i][j] = h;
+    model(0, 0, 0);
+    for (int i = 0; i < 16; i++) {
+        float a = i * PI / 8, b = a + PI / 8;
+        float p[4][3] = {{x+cosf(a)*r, 0, z+sinf(a)*r}, {x+cosf(b)*r, 0, z+sinf(b)*r}, {x+cosf(b)*r, h, z+sinf(b)*r}, {x+cosf(a)*r, h, z+sinf(a)*r}};
+        float top[3] = {x, h + 0.5f, z};
+        quad(p[0], p[1], p[2], p[3], shade(c, 0.8f - 0.2f * cosf(a - 0.7f)));
+        quad(p[3], p[2], top, top, shade(c, 0.95f));
+    }
+    cast(buf, start, nv, shad, &shadN, 90000, 0);
+}
+static void climb(int x, int z, int h, unsigned c) {                /* building with stairs and lift */
+    bcol = c; building((x + 10) / 2, (z + 10) / 2, 6, 6, h); tower(x, z, h); bcol = 0;
+}
+static void jet(int x, int z) {                                     /* parked airliner, nose to +x */
+    int start = nv;
+    for (int i = x; i < x + 26; i++)
+        for (int j = z - 2; j < z + 2; j++) height[i][j] = 5;
+    model(0, 0, 0);
+    blob(x + 13, 3, z, 14, 2.2f, RGB(225,230,240));
+    box(x + 12, 2.2f, z, 2.5f, 0.15f, 11, RGB(190,195,210));
+    box(x + 2, 5.6f, z, 1.6f, 2.4f, 0.18f, RGB(40,90,170));
+    box(x + 2, 3.6f, z, 1.2f, 0.12f, 4.5f, RGB(190,195,210));
+    for (int s = -1; s <= 1; s += 2) {
+        blob(x + 13, 1.4f, z + s * 5.5f, 1.8f, 0.7f, RGB(120,125,140));
+        box(x + 14, 0.8f, z + s * 2.2f, 0.25f, 0.8f, 0.25f, RGB(40,40,50));
+    }
+    for (int i = 5; i < 22; i += 2) box(x + i, 3.4f, z, 0.35f, 0.28f, 2.2f - (i < 7 || i > 19) * 0.3f, RGB(60,90,140));
+    cast(buf, start, nv, shad, &shadN, 90000, 0);
 }
 static void crate(int x, int z) { slab(x, z, x+2, z+2, 1.3f, RGB(150,110,65)); }
 static void desert(void) {      /* outpost round a radar dome */
     unsigned tan = RGB(200,170,120), olive = RGB(115,120,80);
-    arena(RGB(205,170,110), RGB(150,135,110));
+    arena(RGB(208,172,112), RGB(196,155,100), 28, RGB(150,135,80));
+    flat(0, 30, 144, 36, 0.03f, RGB(150,125,95));                        /* dirt road */
+    climb(2, 2, 8, RGB(190,160,115)); climb(110, 108, 11, RGB(170,140,105));
+    house(112, 8, 18, 12, tan, olive); house(10, 112, 16, 12, tan, RGB(130,100,75)); house(116, 66, 14, 10, tan, olive);
+    drum(16, 56, 4, 6, RGB(175,180,170)); drum(16, 68, 4, 6, RGB(175,180,170)); drum(130, 42, 3, 8, RGB(160,90,60));
+    for (int i = 0; i < 8; i++) slab(30, 80 + i * 3, 31, 82 + i * 3, 1, RGB(170,150,105));
+    for (int i = 0; i < 6; i++) {                                        /* tents and containers */
+        int x = 40 + i * 14;
+        slab(x, 12, x + 8, 15, 2.6f, i & 1 ? RGB(150,80,55) : RGB(75,105,115));
+        slab(x + 2, 126, x + 7, 130, 2, olive);
+        model(0, 0, 0); blob(x + 4.5f, 2, 128, 3.2f, 1.4f, olive);
+    }
+    for (int i = 0; i < 34; i++) {                                       /* boulders round the fringe */
+        int t = 4 + i * 37 % 130, r = 2 + i % 3, side = i % 4;
+        int rx = side == 0 ? 1 : (side == 1 ? 139 : t), rz = side == 2 ? 1 : (side == 3 ? 139 : t);
+        if (height[rx][rz] == 0 && height[rx + r - 1][rz + r - 1] == 0) rock(rx, rz, r);
+    }
+    car(34, 40, tan); car(106, 30, olive);
+    addChest(120, 0, 14); addChest(18, 0, 118); addChest(123, 0, 71); addChest(70, 0, 20); addChest(30, 0, 60);
     for (int i = 66; i < 80; i++)
         for (int j = 68; j < 82; j++)
             if ((i-72.5f)*(i-72.5f) + (j-74.5f)*(j-74.5f) < 42) height[i][j] = 9;
@@ -518,12 +613,28 @@ static void desert(void) {      /* outpost round a radar dome */
     for (int i = 0; i < 9; i++) slab(48 + (i%3)*2, 86 + (i/3)*3, 49 + (i%3)*2, 87 + (i/3)*3, 1.2f, i & 1 ? RGB(170,60,45) : olive);
     slab(60, 94, 72, 97, 2.6f, RGB(70,105,120));  /* shipping container */
     crate(62, 58); crate(90, 74);
-    car(78, 90, olive); car(56, 74, tan);
+    car(78, 100, olive); car(56, 74, tan);
     addChest(50, 0, 52); addChest(91, 0, 92); addChest(90, 2.5f, 51); addChest(73, 0, 92);
 }
 static void terminal(void) {    /* airport: check-in hall, security, parked jet */
     unsigned white = RGB(215,220,230), blue = RGB(50,90,160), grey = RGB(120,125,140);
-    arena(RGB(150,150,165), RGB(170,180,200));
+    arena(RGB(148,150,162), RGB(120,160,100), 14, RGB(125,125,135));
+    flat(-144, 112, 288, 138, 0.03f, RGB(70,72,82));                     /* runway */
+    for (int x = -140; x < 280; x += 9) flat(x, 124.6f, x + 4, 125.4f, 0.045f, RGB(245,245,245));
+    flat(-144, 113, 288, 113.5f, 0.045f, RGB(250,205,60)); flat(-144, 136, 288, 136.5f, 0.045f, RGB(250,205,60));
+    jet(8, 125); jet(96, 124); jet(10, 16); jet(52, 18);
+    climb(2, 46, 16, RGB(205,210,220));                                  /* control tower */
+    model(0, 0, 0); box(18, 19.5f, 62, 0.3f, 3, 0.3f, RGB(230,60,60));
+    for (int h = 0; h < 2; h++) {                                        /* hangars, open to the west */
+        int z = 8 + h * 32;
+        slab(112, z, 140, z + 1, 7, grey); slab(112, z + 25, 140, z + 26, 7, grey); slab(139, z + 1, 140, z + 25, 7, grey);
+        model(0, 0, 0); box(126, 7.3f, z + 13, 14.5f, 0.3f, 13.5f, blue);
+        crate(128, z + 6); crate(132, z + 17); addChest(136, 0, z + 12);
+    }
+    drum(120, 92, 4, 6, white); drum(132, 92, 4, 6, white);
+    for (int i = 0; i < 14; i++) slab(10 + (i % 7) * 4, 92 + (i / 7) * 8, 12 + (i % 7) * 4, 95 + (i / 7) * 8, 1.6f, i % 3 ? blue : RGB(230,150,40));
+    car(34, 36, RGB(240,190,40)); car(104, 104, white);
+    addChest(40, 0, 16); addChest(100, 0, 20); addChest(50, 0, 125); addChest(30, 0, 104);
     slab(41, 72, 58, 73, 3.4f, white); slab(62, 72, 80, 73, 3.4f, white); slab(84, 72, 103, 73, 3.4f, white);  /* glass front */
     model(0, 0, 0);
     for (int x = 43; x < 102; x += 3) box(x, 2, 72, 1, 0.8f, 0.05f, RGB(110,190,225));
@@ -547,7 +658,24 @@ static void terminal(void) {    /* airport: check-in hall, security, parked jet 
 }
 static void nuketown(void) {    /* two houses facing off across a street */
     unsigned green = RGB(120,185,130), yellow = RGB(240,205,90), fence = RGB(235,230,215);
-    arena(RGB(110,160,85), fence);
+    arena(RGB(112,162,84), RGB(100,150,80), 20, RGB(75,135,60));
+    flat(-144, 64, 41, 80, 0.03f, RGB(80,80,92)); flat(103, 64, 288, 80, 0.03f, RGB(80,80,92));
+    for (int x = -140; x < 280; x += 6) if (x < 40 || x > 102) flat(x, 71.8f, x + 3, 72.2f, 0.04f, RGB(250,215,90));
+    for (int i = 0; i < 4; i++) {                                        /* the neighbours */
+        static const unsigned paint[4] = {RGB(130,175,215), RGB(225,140,130), RGB(235,225,205), RGB(175,150,200)};
+        int x = i & 1 ? 116 : 10, z = i < 2 ? 46 : 86;
+        house(x, z, 18, 12, paint[i], RGB(95,85,100)); addChest(x + 9, 0, z + 6);
+        house(i & 1 ? 100 : 26, i < 2 ? 12 : 120, 16, 11, paint[3 - i], RGB(120,80,65));
+    }
+    climb(112, 4, 9, RGB(215,195,165)); climb(4, 108, 8, RGB(190,120,100));
+    for (int i = 0; i < 32; i++) {                                       /* trees and hedges */
+        int t = 3 + i * 41 % 136, side = i % 4;
+        int x = side == 0 ? 3 : (side == 1 ? 140 : t), z = side == 2 ? 3 : (side == 3 ? 140 : t);
+        if (height[x][z] == 0 && (z < 62 || z > 82)) tree(x, z);
+    }
+    for (int x = 46; x < 98; x += 10) { tree(x, 30); tree(x + 3, 112); slab(x, 36, x + 7, 37, 1, fence); slab(x, 106, x + 7, 107, 1, fence); }
+    car(20, 72, RGB(235,235,240)); car(128, 72, RGB(60,160,110));
+    addChest(72, 0, 20); addChest(72, 0, 126);
     model(0, 0, 0);
     flat(41, 64, 103, 80, 0.03f, RGB(80,80,92));
     for (int x = 44; x < 102; x += 6) flat(x, 71.8f, x+3, 72.2f, 0.04f, RGB(250,215,90));
@@ -573,7 +701,7 @@ static float startX = 52, startZ = 52;
 static int worldN;
 static void load(int m, GLuint vbo) {
     map = m; memset(height, 0, sizeof(height));
-    buf = sbuf; cap = 320000; nv = shadN = spillN = chestN = liftN = carN = 0;
+    buf = sbuf; cap = 420000; nv = shadN = spillN = chestN = liftN = carN = 0;
     minX = 0.5f; clubX = clubZ = -1000; srand(7);
     startX = 52; startZ = m == 0 ? 52 : (m == 1 ? 62 : (m == 2 ? 53 : 61));
     if (m == 0) { minX = -13.5f; city(); } else if (m == 1) desert(); else if (m == 2) terminal(); else nuketown();
@@ -1222,8 +1350,9 @@ int main(void) {
         float ey = 1.7f + py + sinf(bob) * 0.04f;
         float lookX = sinf(yaw) * cosf(pitch), lookY = sinf(pitch), lookZ = cosf(yaw) * cosf(pitch);
         glFogfv(GL_FOG_COLOR, fogs[map]);
+        glFogf(GL_FOG_DENSITY, map ? 0.006f : 0.011f);
         float cx0 = map ? 72 : 52, cz0 = map ? 72 : 52, orbit = clockT * 0.15f;
-        if (menu) gluLookAt(cx0 + sinf(orbit) * 38, 24, cz0 + cosf(orbit) * 38, cx0, 2, cz0, 0, 1, 0);
+        if (menu) gluLookAt(cx0 + sinf(orbit) * 55, 34, cz0 + cosf(orbit) * 55, cx0, 2, cz0, 0, 1, 0);
         else if (drive >= 0) gluLookAt(px - sinf(yaw) * 7, 3.6f, pz - cosf(yaw) * 7, px + sinf(yaw) * 3, 1, pz + cosf(yaw) * 3, 0, 1, 0);
         else gluLookAt(px, ey, pz, px + lookX, ey + lookY, pz + lookZ, 0, 1, 0);
 
