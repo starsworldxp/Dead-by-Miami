@@ -109,9 +109,6 @@ static void makeSounds(void) {
                   + n * 0.5f * expf(-t * 40) + sinf(2*PI*(190*t - 170*t*t)) * expf(-t * 9) * 0.7f;
         v[S_CLICK] = n * expf(-t * 250) * 0.6f + (t > 0.12f ? n * expf(-(t - 0.12f) * 200) * 0.6f : 0);
         v[S_BOOM] = (low * 3 + sinf(2*PI*(70*t - 50*t*t))) * expf(-t * 8);
-        static const float note[5] = {523, 659, 784, 1047, 1319};
-        float swell = sinf(PI * t);
-        float ph = 2*PI*(95*t - 18*t*t) + 2.5f * sinf(2*PI*6*t);
         v[S_GULP] = sinf(2*PI*(300*t + 500*t*t)) * fabsf(sinf(PI*5*t)) * (1 - t) * 0.5f;
         v[S_DING] = (sinf(2*PI*1568*t) + sinf(2*PI*2093*t)) * expf(-t * 4) * 0.25f;
         v[S_RELOAD] = n * (expf(-t * 90) + (t > 0.3f ? expf(-(t - 0.3f) * 90) : 0)
@@ -1578,9 +1575,11 @@ int main(void) {
         int zedN = nv - skyN;
         int fxAt = nv;                                  /* additive effects */
         for (int i = 0; i < chestN; i++)
-            if (!chest[i].open)
+        for (int i = 0; i < chestN; i++)
+            if (!chest[i].open) {
                 disc(chest[i].x, chest[i].y + 0.07f, chest[i].z, 1.8f + sinf(clockT * 3) * 0.25f, RGBA(255,220,80,220));
                 disc(chest[i].x, chest[i].y + 0.12f, chest[i].z, 0.9f + sinf(clockT * 4) * 0.1f, RGBA(255,255,180,180));
+            }
         if (boom > 0) {
             float r = (0.45f - boom) * 12 + 0.5f;
             for (int k = 0; k < 5; k++)
