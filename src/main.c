@@ -229,9 +229,12 @@ static void building(int cx, int cz, int w, int d, float h) {
     static const unsigned pastel[5] = {RGB(235,130,160), RGB(110,200,185), RGB(240,170,125),
                                        RGB(125,165,220), RGB(175,140,210)};
     static const unsigned neon[3] = {RGB(255,40,170), RGB(30,240,255), RGB(190,90,255)};
-    for (int i = cx * 2; i < (cx + w) * 2; i++)
-        for (int j = cz * 2; j < (cz + d) * 2; j++) height[i][j] = h;
     float hx = w, hz = d, x = cx * 2 + hx, z = cz * 2 + hz;
+    for (int i = cx * 2; i < (cx + w) * 2; i++)
+        for (int j = cz * 2; j < (cz + d) * 2; j++) {
+            int door = (i >= (int)x - 2 && i <= (int)x + 2 && j >= (int)(z - hz) && j <= (int)(z - hz) + 2);
+            height[i][j] = door ? 0 : h;
+        }
     unsigned c = pastel[rand() % 5], n = neon[rand() % 3];
     if (bcol) { c = bcol; n = shade(bcol, 0.7f); }
     model(0, 0, 0);
@@ -260,6 +263,9 @@ static void building(int cx, int cz, int w, int d, float h) {
         ground(shad,&shadN,q[i][0],q[i][1],in); ground(shad,&shadN,r[j][0],r[j][1],o);  ground(shad,&shadN,r[i][0],r[i][1],o);
     }
     box(x, h / 2, z, hx, h / 2, hz, c);
+    /* interior floor so you can walk in */
+    flat(x - hx + 0.5f, z - hz + 0.5f, x + hx - 0.5f, z + hz - 0.5f, 0.04f, RGB(160, 140, 120));
+    box(x, 0.4f, z, 0.6f, 0.4f, 0.4f, RGB(100, 70, 50));
     box(x, h + 0.15f, z, hx + 0.15f, 0.15f, hz + 0.15f, n);        /* neon roofline */
     if (h < 6) box(x, 3.0f, z, hx + 0.5f, 0.1f, hz + 0.5f, n);     /* awning */
     for (int side = 0; side < 4; side++) {
@@ -506,7 +512,7 @@ static void city(void) {
             palm(x + 8.6f, z + 8.6f); palm(x + 23.4f, z + 23.4f);
                     }
     model(0, 0, 0);
-    hotel(8, 8, 4); hotel(20, 20, 3); hotel(32, 8, 4);
+    hotel(8, 8, 4); hotel(20, 20, 3); hotel(32, 8, 4); hotel(8, 20, 3); hotel(32, 20, 4);
     for (int i = 0; i < 14; i++) {                  /* distant skyline */
         float h = 12 + rand() % 28;
         box(165 + rand() % 20, h / 2, i * 11, 4, h / 2, 4, RGB(75,45,100));
@@ -1249,7 +1255,7 @@ int main(void) {
             /* look: squared response for fine aiming */
             yaw -= rx * fabsf(rx) * (aim ? 1.4f : 3.2f) * dt;
             pitch = fminf(1.2f, fmaxf(-1.2f, pitch - ry * fabsf(ry) * (aim ? 1.0f : 2.2f) * dt));
-            float sp = (pad.buttons & SCE_CTRL_CIRCLE) && !aim ? 8 : (aim ? 2.5f : 5);
+            float sp = (pad.buttons & SCE_CTRL_CIRCLE) && !aim ? 11 : (aim ? 2.5f : 5);
             float fx = sinf(yaw), fz = cosf(yaw);
             if (ride <= 0 && drive < 0) walk(&px, &pz, py, (-fx * ly - fz * lx) * sp * dt, (-fz * ly + fx * lx) * sp * dt);
             bob += (fabsf(lx) + fabsf(ly)) * sp * dt * 1.6f;
@@ -1573,7 +1579,8 @@ int main(void) {
         int fxAt = nv;                                  /* additive effects */
         for (int i = 0; i < chestN; i++)
             if (!chest[i].open)
-                disc(chest[i].x, chest[i].y + 0.07f, chest[i].z, 1.3f + sinf(clockT * 3) * 0.15f, RGBA(255,200,40,150));
+                disc(chest[i].x, chest[i].y + 0.07f, chest[i].z, 1.8f + sinf(clockT * 3) * 0.25f, RGBA(255,220,80,220));
+                disc(chest[i].x, chest[i].y + 0.12f, chest[i].z, 0.9f + sinf(clockT * 4) * 0.1f, RGBA(255,255,180,180));
         if (boom > 0) {
             float r = (0.45f - boom) * 12 + 0.5f;
             for (int k = 0; k < 5; k++)
@@ -1714,7 +1721,7 @@ int main(void) {
         text(790, 465, 5, gun ? "MP7" : "SCAR", RGB(40,240,200));
         text(790, 440, 4, skin == 0 ? "STANDARD" : (skin == 1 ? "GOLD" : "DIAMOND"), white);
         if (reload > 0) text(430, 320, 5, "RELOAD", white);
-        text(410, 18, 5, "WAVE", RGB(255,60,170));
+        text(410, 18, 5, "ROUND", RGB(255,60,170));
         number(500, 18, 5, wave, white);
         number(840, 18, 5, score, RGB(255,220,100));
         number(175, 18, 3, (int)(fps + 0.5f), RGB(120,255,120));      /* frame rate */
