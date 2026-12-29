@@ -120,7 +120,6 @@ static void makeSounds(void) {
         v[S_GULP] = sinf(2*PI*(300*t + 500*t*t)) * fabsf(sinf(PI*5*t)) * (1 - t) * 0.5f;
         v[S_DING] = (sinf(2*PI*1568*t) + sinf(2*PI*2093*t)) * expf(-t * 4) * 0.25f;
         v[S_STEP] = low * expf(-t * 45) * 1.6f;
-        float cry = fmodf(t, 0.33f);
         v[S_RELOAD] = n * (expf(-t * 90) + (t > 0.3f ? expf(-(t - 0.3f) * 90) : 0)
                     + (t > 0.65f ? expf(-(t - 0.65f) * 60) : 0)) * 0.35f;
         for (int k = 0; k < S_COUNT; k++)
@@ -219,7 +218,6 @@ static void palm(float x, float z) {
         box(lean * i * i * 0.5f, 0.6f + i * 1.15f, 0, 0.17f - i * 0.015f, 0.6f, 0.17f - i * 0.015f,
             RGB(110 + (i & 1) * 25, 70, 55));
     float tx = lean * 8, ty = 5.9f;
-    for (int i = 0; i < 7; i++) {
     for (int i = 0; i < 7; i++) {
         float a = i * 2 * PI / 7, c = cosf(a), s = sinf(a);
         unsigned g = RGB(20, 100 + (i & 1) * 35, 80);
@@ -897,12 +895,12 @@ static Zombie zed[MAXZ];
 static int mannequin;
 static float dance;                     /* raises arms for clubbers */
 static int topless;
-static int sides = 16;                   /* fewer for distant zombies */
+static int sides = 20;                   /* fewer for distant zombies */
 /* Smooth-lit tapered tube from a to b. depth squashes the cross-section. */
 static void tube(float ax, float ay, float az, float ar, float bx, float by, float bz, float br,
                  float depth, unsigned c) {
     int along = fabsf(bz - az) > fabsf(by - ay);        /* arm (Z) or upright (Y) */
-    float p[2][13][3]; unsigned col[13];
+    float p[2][33][3]; unsigned col[33];
     for (int i = 0; i <= sides; i++) {
         float a = i * 2 * PI / sides, u = cosf(a), v = sinf(a);
         float nx = u, ny = along ? v : 0, nz = along ? 0 : v;
@@ -910,7 +908,7 @@ static void tube(float ax, float ay, float az, float ar, float bx, float by, flo
         float r = (c & 255) * (0.72f + 0.42f * d), g = ((c >> 8) & 255) * (0.70f + 0.38f * d),
               b = ((c >> 16) & 255) * (0.72f + 0.30f * d);
         r += 28 * d * d * d * d; g += 26 * d * d * d * d; b += 22 * d * d * d * d;
-        float rim = powf(fmaxf(0, nx * oc + nz * os), 3.2f); r += 65 * rim; g += 35 * rim;
+        float rim = powf(fmaxf(0, nx * oc + nz * os), 2.6f); r += 90 * rim; g += 50 * rim; b += 25 * rim;
         col[i] = RGB(fminf(r,255), fminf(g,255), fminf(b,255));
         for (int e = 0; e < 2; e++) {
             float rad = e ? br : ar;
@@ -935,7 +933,7 @@ static void ball(float x, float y, float z, float r, unsigned c) {
 }
 /* women's torso front: rounded shape, with skin showing above a scoop neckline */
 static void chestFront(float cx, unsigned skin, unsigned wear, int glam) {
-    int W = sides > 10 ? 24 : (sides > 6 ? 16 : 10), H = sides > 10 ? 24 : (sides > 6 ? 16 : 10);
+    int W = sides > 16 ? 32 : (sides > 10 ? 20 : 12), H = sides > 16 ? 32 : (sides > 10 ? 20 : 12);
     float low = glam ? 1.385f : 1.41f;
     for (int i = 0; i < W; i++)
         for (int j = 0; j < H; j++) {
@@ -994,6 +992,11 @@ static void zombie(const Zombie *e, int i) {
     tube(0, 1.03f, 0.04f, man ? 0.18f : 0.13f, x, 1.29f, 0.09f, man ? 0.2f : 0.14f, 0.65f, man ? wear : (topless ? skin : skin));
     tube(x, 1.28f, 0.09f, man ? 0.2f : 0.155f, x, 1.46f, 0.11f, 0.2f * b, 0.68f, (topless && !man ? skin : wear));
     if (!man) chestFront(x, skin, wear, glam);
+    if (sides > 12) {
+        /* extra torso volume and hip shape */
+        tube(x, 1.15f, 0.06f, 0.16f, x, 1.35f, 0.10f, 0.19f, 0.7f, topless ? skin : wear);
+        tube(x, 0.95f, 0.03f, 0.17f, x, 1.12f, 0.05f, 0.15f, 0.75f, topless ? skin : wear);
+    }
     tube(x, 1.46f, 0.11f, 0.2f * b, x, 1.57f, 0.12f, 0.085f, 0.6f, man ? wear : (topless ? skin : skin));
     tube(x, 1.55f, 0.13f, 0.048f * b, x, 1.69f, 0.17f, 0.046f * b, 1, skin);
     {   /* rounded skull, jaw and chin */
@@ -1031,7 +1034,7 @@ static void zombie(const Zombie *e, int i) {
         tube(x, 1.88f, 0.15f, 0.165f, x, 2.03f, 0.14f, 0.08f, 1, hair);
         tube(x - w * 0.04f, 1.30f, -0.02f, 0.11f, x, 1.93f, 0.05f, 0.165f, 0.55f, hair);
     }
-    box(x, 1.775f, 0.312f, 0.016f, 0.028f, 0.012f, shade(skin, 0.92f));         /* nose */
+    box(x, 1.775f, 0.315f, 0.018f, 0.032f, 0.014f, shade(skin, 0.90f));         /* nose */
     if (sides > 4)
         box(x, 1.722f, 0.29f, 0.04f, 0.011f, 0.008f, man ? RGB(150,85,75) : RGB(205,70,90));
     if (sides > 8 && !mannequin) {                      /* close-up detail */
@@ -1079,7 +1082,7 @@ static void clubbers(float t, float d2) {
         Zombie e = {clubX + c[i].x, clubZ + c[i].z, c[i].yaw, t * 0.6f + i, 0, 0, 0, 0, 1};
         dance = 0.5f + 0.5f * sinf(t * 2 * PI * 2.217f + i);
         e.y = dance * 0.06f;
-        sides = d2 < 144 ? 16 : 8;
+        sides = d2 < 100 ? 20 : 12;
         zombie(&e, c[i].who);
 topless = 0;
     }
@@ -1492,7 +1495,7 @@ int main(void) {
             if (zed[i].hp <= 0 && zed[i].die <= 0) continue;
             float dx = zed[i].x - px, dz = zed[i].z - pz, d2 = dx * dx + dz * dz;
             if (d2 > 8100 || dx * sinf(yaw) + dz * cosf(yaw) < -3) continue;   /* not visible */
-            sides = d2 < 100 ? 20 : (d2 < 400 ? 12 : 8);
+            sides = d2 < 80 ? 24 : (d2 < 300 ? 16 : 10);
             int from = nv;
             zombie(&zed[i], i);
             if (d2 < 900) cast(dbuf, from, nv, zshad, &zs, 90000, zed[i].y);
