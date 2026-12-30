@@ -9,6 +9,7 @@
 #include <psp2/kernel/processmgr.h>
 #include <math.h>
 #include <stdio.h>
+#include <sys/stat.h>
 #include <stdlib.h>
 #include <string.h>
 #include <stddef.h>
@@ -3776,10 +3777,10 @@ static int blocked(float x, float y, float z, float dx, float dy, float dz, floa
 }
 typedef struct { int kx, ky, kz, kn; float m[3], a[3]; } LightKey;
 static LightKey lcache[1 << 17];
-static void lightAt(float x, float y, float z, float nx, float ny, float nz, int m, float mul[3], float add_[3]) {
+static void lightAt(float x, float y, float z, float nx, float ny, float nz, int m, float mul[3], float add_[3], int w) {
     int kx = (int)lrintf(x * 32), ky = (int)lrintf(y * 32), kz = (int)lrintf(z * 32);
     int kn = 1 + (int)lrintf(nx * 2) + 8 * (int)lrintf(ny * 2) + 64 * (int)lrintf(nz * 2) + 512;
-    unsigned h = ((unsigned)kx * 73856093u ^ (unsigned)ky * 19349663u ^ (unsigned)kz * 83492791u ^ (unsigned)kn * 2654435761u) >> 8 & ((1 << 17) - 1);
+    unsigned h = ((unsigned)kx * 73856093u ^ (unsigned)ky * 19349663u ^ (unsigned)kz * 83492791u ^ (unsigned)kn * 2654435761u) % 43690u + (unsigned)w * 43690u;   /* each core has its own third */
     LightKey *K = &lcache[h];
     if (K->kn == kn && K->kx == kx && K->ky == ky && K->kz == kz) { memcpy(mul, K->m, 12); memcpy(add_, K->a, 12); return; }
     /* a frame around the normal */
@@ -3842,10 +3843,12 @@ static int glowing(unsigned c, int m) {       /* signs, windows, lava: they give
     int hi = r > g ? (r > b ? r : b) : (g > b ? g : b), lo = r < g ? (r < b ? r : b) : (g < b ? g : b);
     return (hi >= 250 && lo <= 70) || (nightMap(m) && hi >= 200 && hi - lo >= 90);
 }
-static void bakeLight(int m) {
-    memset(lcache, 0, sizeof(lcache));
-    gatherLights();
+#define BAKERS 3
+static int bakeMap;
+static void bakeRange(int w) {                 /* blocks of 64 triangles, dealt out to the cores in turn */
+    int m = bakeMap;
     for (int t = 0; t + 2 < worldN; t += 3) {
+        if ((t / 192) % BAKERS != w) continue;
         Vert *v = &sbuf[t];
         float n[3]; triNormal(v, n);
         float cx = (v[0].x + v[1].x + v[2].x) / 3, cy = (v[0].y + v[1].y + v[2].y) / 3, cz = (v[0].z + v[1].z + v[2].z) / 3;
@@ -3859,13 +3862,56 @@ static void bakeLight(int m) {
         for (int i = 0; i < 3; i++) {
             if (glowing(v[i].c, m)) continue;
             float mul[3], ad[3], o[3];
-            lightAt(v[i].x, v[i].y, v[i].z, n[0], n[1], n[2], m, mul, ad);
+            lightAt(v[i].x, v[i].y, v[i].z, n[0], n[1], n[2], m, mul, ad, w);
             for (int c = 0; c < 3; c++) {
                 float base = (v[i].c >> (c * 8)) & 255;
                 o[c] = fminf(255, base * (mul[c] * 1.07f + ad[c]) + ad[c] * (nightMap(m) ? 42 : 18));
             }
             v[i].c = RGBA(o[0], o[1], o[2], v[i].c >> 24);
         }
+    }
+}
+static int bakeThread(SceSize size, void *arg) { (void)size; bakeRange(*(int *)arg); return 0; }
+/* finished lighting is saved, keyed by the exact geometry and lamps, so a changed map is simply re-lit */
+#define BAKE_VER 1                             /* raise this if the lighting maths changes */
+static unsigned fnv(unsigned h, const void *p, int bytes) {
+    const unsigned *q = p;
+    for (int i = 0; i < bytes / 4; i++) h = (h ^ q[i]) * 16777619u;
+    return h;
+}
+static unsigned colBuf[TMAX];
+static void bakeLight(int m) {
+    gatherLights();
+    unsigned key = fnv(fnv(2166136261u + BAKE_VER + m * 131, sbuf, worldN * sizeof(Vert)), pl_, plN * sizeof(pl_[0]));
+    char path[64];
+    snprintf(path, sizeof(path), "ux0:data/vicedead/light%02d.bin", m);
+    FILE *f = fopen(path, "rb");
+    if (f) {
+        unsigned head[2];
+        int ok = fread(head, 4, 2, f) == 2 && head[0] == key && head[1] == (unsigned)worldN && fread(colBuf, 4, worldN, f) == (size_t)worldN;
+        fclose(f);
+        if (ok) { for (int i = 0; i < worldN; i++) sbuf[i].c = colBuf[i]; return; }
+    }
+    memset(lcache, 0, sizeof(lcache));
+    bakeMap = m;
+    SceUID th[BAKERS - 1];
+    for (int w = 1; w < BAKERS; w++) {
+        th[w - 1] = sceKernelCreateThread("bake", bakeThread, 0x10000100, 0x10000, 0, 0x10000 << w, NULL);
+        if (th[w - 1] >= 0 && sceKernelStartThread(th[w - 1], sizeof(w), &w) < 0) { sceKernelDeleteThread(th[w - 1]); th[w - 1] = -1; }
+    }
+    bakeRange(0);
+    for (int w = 1; w < BAKERS; w++) {
+        if (th[w - 1] < 0) { bakeRange(w); continue; }
+        sceKernelWaitThreadEnd(th[w - 1], NULL, NULL);
+        sceKernelDeleteThread(th[w - 1]);
+    }
+    mkdir("ux0:data", 0777); mkdir("ux0:data/vicedead", 0777);
+    f = fopen(path, "wb");
+    if (f) {
+        unsigned head[2] = {key, (unsigned)worldN};
+        for (int i = 0; i < worldN; i++) colBuf[i] = sbuf[i].c;
+        fwrite(head, 4, 2, f); fwrite(colBuf, 4, worldN, f);
+        fclose(f);
     }
 }
 /* the old flat shadows would double up on the baked ones */
