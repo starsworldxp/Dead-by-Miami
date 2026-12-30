@@ -363,20 +363,38 @@ static void villa(int x, int z) {
 static struct { float x, z, yaw, v; unsigned paint; } cars[16];
 static int carN;
 static int mapId;
+static float piste(float z) { return 72 + sinf(z * 0.018f) * 45; }
 static float snowY(float x, float z) {
-    float k = fminf(1, fmaxf(0, (z - 20) / 110)), y = 36 * k * k * (3 - 2 * k);
-    static const float ramp[5][2] = {{40,50},{60,78},{85,60},{52,104},{95,95}};      /* kickers */
-    for (int i = 0; i < 5; i++) {
-        float u = (ramp[i][1] - z) / 6;
-        if (u > 0 && u < 1 && fabsf(x - ramp[i][0]) < 3) y += 2.2f * u;
+    float d = fmaxf(0, z - 30), y = d < 40 ? d * d * 0.004f : (d - 20) * 0.32f;
+    if (z > 40 && z < 570) y += sinf(x * 0.09f) * sinf(z * 0.07f) * 0.9f;
+    for (int i = 0; i < 9; i++) {                                    /* kickers down the run */
+        float rz = 90 + i * 55, u = (rz - z) / 7;
+        if (u > 0 && u < 1 && fabsf(x - piste(rz)) < 4) y += 2.6f * u;
     }
     return y;
+}
+static int treeAt(int i, int k, float *x, float *z) {     /* same forest for drawing and collision */
+    float h = sinf(i * 127.1f + k * 311.7f) * 4375.85f; h -= floorf(h);
+    *x = i * 10 + 2 + h * 6; *z = k * 10 + 2 + fmodf(h * 13, 1) * 6;
+    return h < 0.55f && *z > 28 && fabsf(*x - piste(*z)) > 17 && fabsf(*x - 150) > 6;
 }
 static float floorAt(float x, float z);
 static void car(int x, int z, unsigned paint) {
     if (carN < 16) { cars[carN].x = x + 1; cars[carN].z = z + 2; cars[carN].yaw = 0; cars[carN].v = 0; cars[carN++].paint = paint; }
 }
+static char isBike[16];
+static void addBike(float x, float z) {
+    if (carN < 16) { cars[carN].x = x; cars[carN].z = z; cars[carN].yaw = 0; cars[carN].v = 0; isBike[carN] = 1; cars[carN++].paint = RGB(120,230,40); }
+}
 static void drawCar(int i) {
+    if (isBike[i]) {
+        model(cars[i].x, cars[i].z, cars[i].yaw);
+        for (int k = -1; k <= 1; k += 2) { box(0, 0.38f, k * 0.75f, 0.08f, 0.38f, 0.38f, RGB(28,26,34)); box(0, 0.38f, k * 0.75f, 0.1f, 0.14f, 0.14f, RGB(200,205,215)); }
+        box(0, 0.72f, 0, 0.17f, 0.2f, 0.5f, cars[i].paint); box(0, 0.95f, -0.35f, 0.13f, 0.06f, 0.42f, RGB(30,30,38));
+        box(0, 0.8f, 0.68f, 0.05f, 0.38f, 0.05f, RGB(190,195,205)); box(0, 1.17f, 0.62f, 0.42f, 0.03f, 0.03f, RGB(40,40,48));
+        box(0, 1.0f, 0.82f, 0.14f, 0.15f, 0.04f, cars[i].paint);
+        return;
+    }
     unsigned paint = cars[i].paint;
     model(cars[i].x, cars[i].z, cars[i].yaw);
     box(0, 0.6f, 0, 0.98f, 0.28f, 2.05f, paint);
@@ -985,57 +1003,97 @@ static void pine(float x, float z, float sc) {
     }
 }
 static void resort(void) {
-    for (int i = -12; i < 60; i++)
-        for (int j = -6; j < 60; j++) {
+    for (float x = -102; x < 240; x += 6)
+        for (float z = -18; z < 624; z += 6) {
             static const int o[6][2] = {{0,0},{1,0},{1,1},{0,0},{1,1},{0,1}};
             for (int k = 0; k < 6; k++) {
-                float x = (i + o[k][0]) * 3, z = (j + o[k][1]) * 3, y = snowY(x, z);
-                float l = 0.93f + 0.05f * noise(x, z) - (snowY(x, z + 1) - y) * 0.22f;
-                add(x, y, z, shade(RGB(232,240,255), fminf(1, l)));
+                float a = x + o[k][0] * 6, b = z + o[k][1] * 6, y = snowY(a, b);
+                float l = (fabsf(a - piste(b)) < 17 ? 0.99f : 0.9f) - (snowY(a, b + 2) - y) * 0.11f + sinf(a * 0.7f + b) * 0.02f;
+                add(a, y, b, shade(RGB(232,240,255), fminf(1, l)));
             }
         }
-    for (int i = 0; i < 260; i++) {                  /* forest either side of the runs */
-        float x = i & 1 ? 2 + rand() % 24 : (i % 4 ? 128 + rand() % 14 : -30 + rand() % 28);
-        float z = 4 + rand() % 134;
-        pine(x, z, 0.8f + (rand() % 7) * 0.1f);
-        if (x > 1 && x < 142) height[(int)x][(int)z] = snowY(x, z) + 3;
-    }
-    for (int i = 0; i < 70; i++) pine(-20 + i * 2.7f, 148 + rand() % 14, 1.6f);
+    for (int i = -10; i < 24; i++)
+        for (int k = 2; k < 62; k++) { float x, z; if (treeAt(i, k, &x, &z)) pine(x, z, 1.1f); }
     model(0, 0, 0);
-    for (int z = 26; z < 128; z += 10)               /* slalom flags */
+    for (int z = 50; z < 580; z += 16)
         for (int s = -1; s <= 1; s += 2) {
-            float x = 72 + s * 5 + sinf(z * 0.1f) * 12, y = snowY(x, z);
-            box(x, y + 0.8f, z, 0.05f, 0.8f, 0.05f, RGB(40,40,50)); box(x + 0.35f, y + 1.4f, z, 0.3f, 0.2f, 0.02f, s < 0 ? RGB(230,40,60) : RGB(40,110,230));
+            float x = piste(z) + s * 12, y = snowY(x, z);
+            box(x, y + 0.9f, z, 0.06f, 0.9f, 0.06f, RGB(40,40,50)); box(x + 0.4f, y + 1.6f, z, 0.35f, 0.22f, 0.02f, s < 0 ? RGB(230,40,60) : RGB(40,110,230));
         }
-    static const float ramp[5][2] = {{40,50},{60,78},{85,60},{52,104},{95,95}};
-    for (int i = 0; i < 5; i++) { float x = ramp[i][0], z = ramp[i][1] - 6; box(x, snowY(x, z + 0.1f) + 0.05f, z + 0.15f, 3, 0.06f, 0.12f, RGB(255,120,40)); }
-    for (int z = 16; z <= 130; z += 19) {            /* lift towers and cable */
-        float y = snowY(118, z);
-        box(118, y + 3, z, 0.25f, 3, 0.25f, RGB(110,120,140)); box(118, y + 6, z, 1.4f, 0.12f, 0.2f, RGB(220,60,60));
+    for (int z = 16; z <= 596; z += 29) {
+        float y = snowY(150, z);
+        box(150, y + 3, z, 0.3f, 3, 0.3f, RGB(110,120,140)); box(150, y + 6, z, 1.4f, 0.14f, 0.22f, RGB(220,60,60));
     }
-    for (int s = -1; s <= 1; s += 2)
-        for (int z = 16; z < 130; z += 3) {
-            float a[3] = {118 + s * 1.2f, snowY(118, z) + 6, z}, b[3] = {118 + s * 1.2f, snowY(118, z + 3) + 6, z + 3};
-            float c[3] = {b[0], b[1] + 0.06f, b[2]}, d[3] = {a[0], a[1] + 0.06f, a[2]};
-            quad(a, b, c, d, RGB(40,40,50));
-        }
-    for (int i = 0; i < 12; i++) {                   /* far peaks */
-        float x = -110 + i * 34, h = 60 + (i * 37 % 40), z = 215;
-        model(0, 0, 0);
-        local(x - 34, 0, z, RGB(105,130,175)); local(x + 34, 0, z, RGB(125,150,195)); local(x, h, z, RGB(175,195,230));
-        local(x - 9, h * 0.73f, z - 0.5f, RGB(235,242,255)); local(x + 9, h * 0.73f, z - 0.5f, RGB(235,242,255)); local(x, h + 0.3f, z - 0.5f, RGB(255,255,255));
+    for (int i = 0; i < 14; i++) {
+        float x = -260 + i * 46, h = 250 + (i * 37 % 60), z = 760;
+        local(x - 50, 0, z, RGB(105,130,175)); local(x + 50, 0, z, RGB(125,150,195)); local(x, h, z, RGB(200,215,240));
     }
     house(30, 6, 14, 10, RGB(150,95,60), RGB(235,240,250)); house(92, 6, 14, 10, RGB(140,70,55), RGB(235,240,250));
+}
+
+/* ---------- more classic-style arenas (original layouts) ---------- */
+static void walls(unsigned c, float h) {
+    slab(40, 36, 105, 37, h, c); slab(40, 108, 105, 109, h, c); slab(39, 36, 40, 109, h, c); slab(105, 36, 106, 109, h, c);
+}
+static void steps(int x, int z, float h, unsigned c) {        /* stairs rising toward +Z */
+    for (int i = 0; i * 0.5f < h; i++) slab(x, z + i, x + 3, z + i + 1, 0.5f * (i + 1), c);
+}
+static void rust(void) {
+    unsigned steel = RGB(150,95,70), dark = RGB(105,75,65);
+    arena(RGB(190,140,95), RGB(175,128,85), 24, RGB(130,105,75));
+    walls(RGB(140,100,75), 3);
+    slab(66, 66, 78, 78, 4, steel); steps(69, 58, 4, dark);
+    for (int i = 0; i < 4; i++) { slab(66 + (i & 1) * 11, 66 + (i >> 1) * 11, 67 + (i & 1) * 11, 67 + (i >> 1) * 11, 11, dark); }
+    model(0, 0, 0); box(72, 11.2f, 72, 6.5f, 0.25f, 6.5f, steel); box(72, 15, 72, 0.3f, 4, 0.3f, RGB(220,70,50));
+    drum(52, 90, 5, 6, RGB(175,110,70)); drum(92, 52, 4, 5, RGB(190,185,170)); drum(94, 92, 3, 4, steel);
+    slab(46, 58, 56, 61, 2.6f, RGB(70,110,120)); slab(86, 74, 89, 84, 2.6f, RGB(160,60,50)); slab(48, 44, 51, 52, 2.6f, RGB(190,150,60));
+    for (int i = 0; i < 6; i++) crate(58 + i * 7, i & 1 ? 48 : 96);
+    addChest(72, 4, 72); addChest(44, 0, 104); addChest(100, 0, 42);
+}
+static void highrise(void) {
+    unsigned concrete = RGB(150,155,170), glass = RGB(80,120,170), yellow = RGB(240,190,40);
+    flat(40, 36, 105, 109, 0, concrete);
+    model(0, 0, 0);
+    box(72.5f, -30.2f, 72.5f, 33.5f, 30, 37.5f, glass);                     /* the tower we stand on */
+    for (int i = 0; i < 26; i++) {
+        float a = i * 2 * PI / 26, h = 18 + (i * 29 % 30);
+        box(72 + cosf(a) * 95, h - 60, 72 + sinf(a) * 95, 7, h, 7, i & 1 ? RGB(110,125,160) : RGB(140,120,150));
+    }
+    walls(RGB(190,195,205), 1.6f);
+    house(46, 42, 18, 12, RGB(215,220,228), glass); house(80, 92, 18, 12, RGB(215,220,228), RGB(170,90,70));
+    slab(64, 68, 80, 76, 2.5f, concrete); steps(70, 63, 2.5f, concrete);
+    slab(88, 46, 90, 48, 14, yellow); model(0, 0, 0); box(76, 14.3f, 47, 18, 0.35f, 0.6f, yellow); box(62, 11, 47, 0.04f, 3, 0.04f, RGB(40,40,45));
+    flat(46, 90, 58, 102, 0.04f, RGB(70,75,85)); flat(48, 95.6f, 56, 96.4f, 0.05f, yellow);
+    for (int i = 0; i < 5; i++) { slab(44 + i * 12, 82, 47 + i * 12, 84, 1.2f, RGB(120,130,140)); crate(98 - i * 9, 58); }
+    addChest(72, 2.5f, 73); addChest(43, 0, 105); addChest(102, 0, 40);
+}
+static void hijacked(void) {
+    unsigned white = RGB(238,240,245), wood = RGB(170,120,75), navy = RGB(35,55,95);
+    flat(-200, -200, 340, 340, -5, RGB(35,110,150));
+    flat(56, 36, 89, 109, 0, wood);
+    for (int z = 38; z < 108; z += 2) flat(56, z, 89, z + 0.08f, 0.02f, RGB(120,80,50));
+    model(0, 0, 0); box(72.5f, -2.7f, 72.5f, 16.5f, 2.55f, 36.5f, white); box(72.5f, -1.4f, 72.5f, 16.6f, 0.3f, 36.6f, navy);
+    float a[3] = {56, -0.1f, 109}, b[3] = {89, -0.1f, 109}, c[3] = {72.5f, -0.1f, 126}; quad(a, b, c, c, white);
+    slab(55, 36, 56, 109, 1.6f, white); slab(89, 36, 90, 109, 1.6f, white); slab(56, 35, 89, 36, 1.6f, white); slab(56, 109, 89, 110, 1.6f, white);
+    house(63, 62, 18, 14, white, navy);
+    slab(64, 84, 81, 96, 2.5f, white); steps(58, 84, 2.5f, wood); slab(58, 89, 64, 92, 2.5f, wood);
+    flat(66, 44, 79, 53, 0.05f, white); flat(67, 45, 78, 52, 0.07f, RGB(40,190,225));
+    model(0, 0, 0); box(72, 8, 86, 0.25f, 5.5f, 0.25f, white); box(72, 12, 86, 3, 0.1f, 0.1f, white);
+    for (int i = 0; i < 4; i++) { crate(59 + (i & 1) * 25, 56 + (i >> 1) * 24); slab(61 + (i & 1) * 18, 99, 64 + (i & 1) * 18, 101, 1.1f, navy); }
+    addChest(72, 2.5f, 92); addChest(59, 0, 39); addChest(85, 0, 106);
 }
 static int map;                                   /* 0 Miami 1 desert 2 terminal 3 nuketown */
 static float startX = 52, startZ = 52;
 static int worldN;
 static void load(int m, GLuint vbo) {
     map = mapId = m; memset(height, 0, sizeof(height)); memset(roofH, 0, sizeof(roofH)); probe = 0;
-    buf = sbuf; cap = 420000; nv = shadN = spillN = chestN = liftN = carN = planeN = 0;
+    buf = sbuf; cap = 420000; nv = shadN = spillN = chestN = liftN = carN = planeN = 0; memset(isBike, 0, sizeof(isBike));
     minX = 0.5f; clubX = clubZ = -1000; srand(7);
-    startX = m == 1 || m == 4 ? 72 : 52; startZ = m == 0 ? 52 : (m == 1 ? 50 : (m == 2 ? 53 : (m == 3 ? 61 : 136)));
-    if (m == 0) { minX = -13.5f; city(); } else if (m == 1) desert(); else if (m == 2) terminal(); else if (m == 3) nuketown(); else resort();
+    startX = m == 4 ? piste(590) : (m == 1 || m > 4 ? 72 : 52); startZ = m == 0 ? 52 : (m == 1 ? 50 : (m == 2 ? 53 : (m == 3 ? 61 : (m == 4 ? 590 : 50))));
+    if (m == 0) { minX = -13.5f; city(); } else if (m == 1) desert(); else if (m == 2) terminal(); else if (m == 3) nuketown(); else if (m == 4) resort();
+    else if (m == 5) rust(); else if (m == 6) highrise(); else hijacked();
+    static const float bikes[8][2] = {{47,55},{66,52},{40,100},{44,76},{77,10},{60,44},{0,0},{0,0}};
+    if (m < 6 && m != 4) { addBike(bikes[m][0], bikes[m][1]); addBike(bikes[m][0] + (m == 4 ? -12 : 2), bikes[m][1]); }
     worldN = nv;
     memcpy(sbuf + nv, spill, spillN * sizeof(Vert)); nv += spillN;
     memcpy(sbuf + nv, shad, shadN * sizeof(Vert)); nv += shadN;
@@ -1048,14 +1106,17 @@ static void load(int m, GLuint vbo) {
 static int blood;                       /* blood moon round */
 static void sky(float px, float pz) {
     static const float Y[4] = {-10, 12, 55, 160};
-    static const unsigned SKY[5][4] = {{RGB(255,150,110), RGB(240,90,150), RGB(95,45,135), RGB(30,18,70)},
+    static const unsigned SKY[8][4] = {{RGB(255,150,110), RGB(240,90,150), RGB(95,45,135), RGB(30,18,70)},
         {RGB(240,205,150), RGB(215,195,170), RGB(120,165,210), RGB(70,115,185)},
         {RGB(205,215,230), RGB(170,195,230), RGB(105,145,205), RGB(60,95,165)},
         {RGB(255,215,170), RGB(185,215,245), RGB(100,165,235), RGB(50,110,200)},
-        {RGB(220,235,250), RGB(160,200,245), RGB(80,140,225), RGB(35,85,185)}};
+        {RGB(220,235,250), RGB(160,200,245), RGB(80,140,225), RGB(35,85,185)},
+        {RGB(250,190,130), RGB(235,140,100), RGB(150,90,130), RGB(70,50,100)},
+        {RGB(215,225,240), RGB(170,190,220), RGB(100,130,185), RGB(55,80,140)},
+        {RGB(200,240,255), RGB(130,200,250), RGB(60,140,230), RGB(25,80,180)}};
     static const unsigned red[4] = {RGB(255,70,50), RGB(170,20,45), RGB(70,5,40), RGB(20,0,20)};
     const unsigned *C = blood ? red : SKY[map];
-    model(px, pz, 0);
+    model(px, pz, 0); oy = mapId == 4 ? snowY(px, pz) - 15 : 0;
     for (int i = 0; i < 16; i++)
         for (int k = 0; k < 3; k++) {
             float a = i * PI / 8, b = a + PI / 8;
@@ -1090,9 +1151,12 @@ static void sky(float px, float pz) {
 
 /* ---------- Collision and pathfinding ---------- */
 static float floorAt(float x, float z) {
-    if (mapId == 4 && x > 1 && z > 1 && x < 143 && z < 143) {
-        float g = snowY(x, z);
-        return height[(int)x][(int)z] > 0 ? height[(int)x][(int)z] : g;
+    if (mapId == 4) {
+        float tx, tz, g = snowY(x, z);
+        if (x > 1 && z > 1 && x < 143 && z < 143 && height[(int)x][(int)z] > 0) return height[(int)x][(int)z];
+        if (x < -96 || x > 238 || z < 2 || z > 610) return g + 50;
+        if (treeAt((int)floorf(x / 10), (int)floorf(z / 10), &tx, &tz) && (x-tx)*(x-tx) + (z-tz)*(z-tz) < 0.8f) return g + 4;
+        return g;
     }
     if (x < minX || z < 0.5f || x >= 143.5f || z >= 143.5f) return 99;
     if (x < 0) return 0;
@@ -1483,6 +1547,7 @@ int main(void) {
     float shield = 0, gx3 = 0, gy3 = 0, gz3 = 0, vx3 = 0, vy3 = 0, vz3 = 0, fuse = 0;
     float ride = 0; int up = 0, at = -1;
     int fly = 0; float hx = -7, hy = 0, hz = 60, hyaw = 0, rotor = 0, bombT = 0;
+    int carFP = 0, fov = 68; float lookA = 0, lookP = 0, moveA = 0;
     int pn = 0, gear = 1, riding = 0, chair = 0; int streak = 0, strikes = 0; float strikeT = 0, banner = 0, showT = 0; float svx = 0, svz = 0, svy = 0, spin = 0;
     int meds = 1, nades = 2, near = -1, lastWave = 1;
     GLuint vbo;
@@ -1493,7 +1558,7 @@ int main(void) {
     glFogi(GL_FOG_MODE, GL_EXP2);
     glFogf(GL_FOG_DENSITY, 0.011f);
     glFogfv(GL_FOG_COLOR, fog);
-    static const GLfloat fogs[5][4] = {{0.75f,0.32f,0.55f,1},{0.82f,0.72f,0.56f,1},{0.66f,0.73f,0.85f,1},{0.72f,0.82f,0.92f,1},{0.74f,0.83f,0.95f,1}};
+    static const GLfloat fogs[8][4] = {{0.75f,0.32f,0.55f,1},{0.82f,0.72f,0.56f,1},{0.66f,0.73f,0.85f,1},{0.72f,0.82f,0.92f,1},{0.74f,0.83f,0.95f,1},{0.8f,0.55f,0.4f,1},{0.66f,0.73f,0.85f,1},{0.65f,0.83f,0.95f,1}};
 
     float px = 52, pz = 52, py = 0, vy = 0, yaw = 0, pitch = 0, health, hurt, cool, reload;
     float spawnT, recoil = 0, marker = 0, bob = 0;
@@ -1541,8 +1606,8 @@ int main(void) {
         int alive = 0;
 
         if (menu) {
-            int step = (hit & (SCE_CTRL_RIGHT | SCE_CTRL_DOWN)) ? 1 : (hit & (SCE_CTRL_LEFT | SCE_CTRL_UP)) ? 4 : 0;
-            if (step) { pick = (pick + step) % 5; load(pick, vbo); restart = 1; play(S_CLICK); }
+            int step = (hit & (SCE_CTRL_RIGHT | SCE_CTRL_DOWN)) ? 1 : (hit & (SCE_CTRL_LEFT | SCE_CTRL_UP)) ? 7 : 0;
+            if (step) { pick = (pick + step) % 8; load(pick, vbo); restart = 1; play(S_CLICK); }
             if (hit & (SCE_CTRL_CROSS | SCE_CTRL_START)) { menu = 0; restart = 1; }
             music = engVol = 0;
         } else if (dead) {
@@ -1550,20 +1615,26 @@ int main(void) {
             if (hit & SCE_CTRL_START) restart = 1;
         } else if (paused) {
             engVol = 0;
-            if (hit & SCE_CTRL_UP) choice = (choice + 4) % 5;
-            if (hit & SCE_CTRL_DOWN) choice = (choice + 1) % 5;
+            if (hit & SCE_CTRL_UP) choice = (choice + 5) % 6;
+            if (hit & SCE_CTRL_DOWN) choice = (choice + 1) % 6;
             if (choice == 1 && (hit & (SCE_CTRL_LEFT | SCE_CTRL_RIGHT | SCE_CTRL_CROSS)))
                 skin = (skin + (hit & SCE_CTRL_LEFT ? 2 : 1)) % 3;
+            if (choice == 2 && (hit & SCE_CTRL_LEFT) && fov > 56) fov -= 4;
+            if (choice == 2 && (hit & SCE_CTRL_RIGHT) && fov < 96) fov += 4;
             if (hit & SCE_CTRL_START) paused = 0;
             if (hit & SCE_CTRL_CROSS) {
                 if (choice == 0) paused = 0;
-                else if (choice == 2) restart = 1;
-                else if (choice == 3) { menu = 1; paused = 0; restart = 1; }
-                else if (choice == 4) break;
+                else if (choice == 3) restart = 1;
+                else if (choice == 4) { menu = 1; paused = 0; restart = 1; }
+                else if (choice == 5) break;
             }
         } else if (hit & SCE_CTRL_START) { paused = 1; choice = 0; }
         else {
             /* look: squared response for fine aiming */
+            if (drive >= 0 || (riding && gear == 3)) {        /* right stick looks around the cockpit */
+                lookA += (-rx * 2.2f - lookA) * fminf(1, dt * 9); lookP += (-ry * 0.8f - lookP) * fminf(1, dt * 9);
+                rx = ry = 0;
+            } else lookA = lookP = 0;
             yaw -= rx * fabsf(rx) * (aim ? 1.4f : 3.2f) * dt;
             pitch = fminf(1.2f, fmaxf(-1.2f, pitch - ry * fabsf(ry) * (aim ? 1.0f : 2.2f) * dt));
             float sp = (pad.buttons & SCE_CTRL_CIRCLE) && !aim ? 11 : (aim ? 2.5f : 5);
@@ -1598,10 +1669,10 @@ int main(void) {
             if (map == 4) {
                 if (hit & SCE_CTRL_TRIANGLE) { gear = gear % 3 + 1; hit &= ~SCE_CTRL_TRIANGLE; play(S_CLICK); }
                 if (chair) {
-                    pz += 9 * dt; px = 119.2f; py = snowY(118, pz) + 2.6f; vy = 0;
-                    if (pz > 130) { chair = 0; px = 112; py = snowY(px, pz); }
+                    pz += 24 * dt; px = 151.2f; py = snowY(150, pz) + 2.6f; vy = 0;
+                    if (pz > 590) { chair = 0; px = 135; py = snowY(px, pz); }
                     hit &= ~SCE_CTRL_SQUARE;
-                } else if ((hit & SCE_CTRL_SQUARE) && fabsf(px - 118) < 5 && pz < 24) { chair = 1; riding = 0; pz = 16; hit &= ~SCE_CTRL_SQUARE; play(S_DING); }
+                } else if ((hit & SCE_CTRL_SQUARE) && fabsf(px - 150) < 6 && pz < 26) { chair = 1; riding = 0; pz = 16; hit &= ~SCE_CTRL_SQUARE; play(S_DING); }
                 else if (hit & SCE_CTRL_SQUARE) { riding = !riding; svx = svz = svy = 0; hit &= ~SCE_CTRL_SQUARE; }
                 if (riding) {
                     float gas = (pad.buttons & SCE_CTRL_RTRIGGER) ? 1 : 0, brake = (pad.buttons & SCE_CTRL_LTRIGGER) ? 1 : 0;
@@ -1613,13 +1684,17 @@ int main(void) {
                         float slope = (snowY(px + sx, pz + sz) - snowY(px - sx, pz - sz)) / 2;
                         if (slope > 1) slope = 0;
                         v += (-(gear == 3 ? 4 : 15) * slope + gas * (gear == 3 ? 16 : 4) - brake * 14 * (v > 0)) * dt;
+                        float side = -svx * cosf(yaw) + svz * sinf(yaw);
+                        int drift = gear == 3 && (pad.buttons & SCE_CTRL_CIRCLE);
+                        side *= 1 - fminf(1, dt * (drift ? 0.8f : 9));
+                        if (drift) { yaw -= lx * 1.4f * dt; side += lx * v * 1.1f * dt; }
                         v = fminf(gear == 3 ? 24 : 28, fmaxf(-6, v * (1 - (gear == 3 ? 0.5f : 0.12f) * dt)));
-                        svx = sx * v; svz = sz * v;
+                        svx = sinf(yaw) * v - cosf(yaw) * side; svz = cosf(yaw) * v + sinf(yaw) * side;
                         if (hit & SCE_CTRL_CROSS) { svy += 5; py += 0.3f; }
                     }
                     float nx = px + svx * dt, nz = pz + svz * dt;
                     probe = py;
-                    if (nx > 2 && nx < 142 && nz > 2 && nz < 142 && floorAt(nx, nz) < py + 1.2f) { px = nx; pz = nz; }
+                    if (floorAt(nx, nz) < py + 1.2f) { px = nx; pz = nz; }
                     else { svx *= -0.2f; svz *= -0.2f; }
                     float g = snowY(px, pz), ny = py + svy * dt - 13 * dt * dt;
                     if (ny <= g) {
@@ -1690,11 +1765,15 @@ int main(void) {
                 probe = 0;
                 float *v = &cars[drive].v, *a = &cars[drive].yaw;
                 float gas = (pad.buttons & SCE_CTRL_RTRIGGER ? 1 : 0) - (pad.buttons & SCE_CTRL_LTRIGGER ? 1 : 0);
-                *v += gas * (gas * *v < 0 ? 28 : 11) * dt; *v *= 1 - (gas ? 0.25f : 1.2f) * dt;
-                *v = fminf(22, fmaxf(-7, *v));
-                float na = *a - lx * fminf(1, fabsf(*v) / 6) * (*v < 0 ? -1.8f : 1.8f) * dt;
-                float nx = cars[drive].x + sinf(na) * *v * dt, nz = cars[drive].z + cosf(na) * *v * dt;
-                if (carFree(nx, nz, na)) { cars[drive].x = nx; cars[drive].z = nz; *a = na; } else *v *= -0.25f;
+                int bike = isBike[drive], drift = (pad.buttons & SCE_CTRL_CIRCLE) && fabsf(*v) > 7;
+                if (hit & SCE_CTRL_TRIANGLE) carFP = !carFP;
+                *v += gas * (gas * *v < 0 ? 28 : (bike ? 15 : 11)) * dt; *v *= 1 - (gas ? 0.25f : 1.2f) * dt - (drift ? 0.2f * dt : 0);
+                *v = fminf(bike ? 27 : 22, fmaxf(-7, *v));
+                *a -= lx * fminf(1, fabsf(*v) / 6) * (*v < 0 ? -1.8f : 1.8f) * (drift ? 1.6f : (bike ? 1.25f : 1)) * dt;
+                moveA += remainderf(*a - moveA, 2 * PI) * fminf(1, dt * (drift ? 1.6f : 9));     /* grip */
+                float nx = cars[drive].x + sinf(moveA) * *v * dt, nz = cars[drive].z + cosf(moveA) * *v * dt;
+                if (carFree(nx, nz, *a)) { cars[drive].x = nx; cars[drive].z = nz; } else { *v *= -0.25f; moveA = *a; }
+                if (drift) emit(cars[drive].x - sinf(*a) * 1.6f, 0.2f, cars[drive].z - cosf(*a) * 1.6f, 3, 1.5f, RGB(200,190,220), -1, 0.6f, 0.14f);
                 px = cars[drive].x; pz = cars[drive].z; py = 0; vy = 0; yaw = *a; pitch = 0;
                 engHz = 42 + fabsf(*v) * 2.4f + fmodf(fabsf(*v), 7.5f) * 8 + fabsf(gas) * 10; engVol = 0.55f + 0.3f * fabsf(gas);
                 for (int i = 0; i < MAXZ && fabsf(*v) > 4; i++) {
@@ -1715,7 +1794,7 @@ int main(void) {
                     if (!chest[i].open && (chest[i].x-px)*(chest[i].x-px) + (chest[i].z-pz)*(chest[i].z-pz) < 4) chestHere = 1;
                 for (int i = 0; i < carN; i++) {
                     float dx = px - cars[i].x, dz = pz - cars[i].z, d = sqrtf(dx * dx + dz * dz);
-                    if (py < 1 && !chestHere && d < 2.8f && (hit & SCE_CTRL_SQUARE)) { drive = i; hit = 0; break; }
+                    if (py < 1 && !chestHere && d < 2.8f && (hit & SCE_CTRL_SQUARE)) { drive = i; moveA = cars[i].yaw; hit = 0; break; }
                     if (py < 1 && d < 1.5f && d > 0.01f) walk(&px, &pz, py, dx / d * (1.5f - d), dz / d * (1.5f - d));
                 }
             }
@@ -1944,10 +2023,11 @@ int main(void) {
         glEnableClientState(GL_VERTEX_ARRAY);
         glEnableClientState(GL_COLOR_ARRAY);
         glMatrixMode(GL_PROJECTION); glLoadIdentity();
-        gluPerspective(aim ? 45 : 68, 960.0f / 544.0f, 0.1f, 450);
+        gluPerspective(aim ? fov * 0.66f : fov, 960.0f / 544.0f, 0.1f, 450);
         glMatrixMode(GL_MODELVIEW); glLoadIdentity();
         float ey = 1.7f + py + sinf(bob) * 0.04f;
-        float lookX = sinf(yaw) * cosf(pitch), lookY = sinf(pitch), lookZ = cosf(yaw) * cosf(pitch);
+        float lookX = sinf(yaw + lookA) * cosf(pitch + lookP), lookY = sinf(pitch + lookP), lookZ = cosf(yaw + lookA) * cosf(pitch + lookP);
+        int fpv = (drive >= 0 && (carFP || isBike[drive])) || (riding && gear == 3);
         { static const GLfloat redFog[4] = {0.45f, 0.04f, 0.1f, 1};
           glFogfv(GL_FOG_COLOR, blood ? redFog : fogs[map]); }
         glFogf(GL_FOG_DENSITY, map ? 0.006f : 0.011f);
@@ -1956,7 +2036,7 @@ int main(void) {
         else if (fly == 2) gluLookAt(px - sinf(yaw) * 30, py + 11, pz - cosf(yaw) * 30, px, py + 2, pz, 0, 1, 0);
         else if ((riding && gear != 3) || chair) gluLookAt(px - sinf(yaw) * 6, py + 3.2f, pz - cosf(yaw) * 6, px + sinf(yaw) * 3, py + 0.8f, pz + cosf(yaw) * 3, 0, 1, 0);
         else if (fly) gluLookAt(px - sinf(yaw) * 11, py + 5.5f, pz - cosf(yaw) * 11, px, py + 1.2f, pz, 0, 1, 0);
-        else if (drive >= 0) gluLookAt(px - sinf(yaw) * 7, 3.6f, pz - cosf(yaw) * 7, px + sinf(yaw) * 3, 1, pz + cosf(yaw) * 3, 0, 1, 0);
+        else if (drive >= 0 && !fpv) gluLookAt(px - sinf(yaw) * 7, 3.6f, pz - cosf(yaw) * 7, px + sinf(yaw) * 3, 1, pz + cosf(yaw) * 3, 0, 1, 0);
         else gluLookAt(px, ey, pz, px + lookX, ey + lookY, pz + lookZ, 0, 1, 0);
 
         nv = 0;
@@ -1989,9 +2069,9 @@ int main(void) {
             if (plane[i].y < 1) cast(dbuf, from, nv, zshad, &zs, 90000, 0);
         }
         if (map == 4) {
-            for (int i = 0; i < 8; i++) {                        /* moving chairs */
-                float z = 16 + fmodf(clockT * 9 + i * 14.25f, 114);
-                model(119.2f, z, 0); oy = snowY(118, z) + 2.6f;
+            for (int i = 0; i < 30; i++) {
+                float z = 16 + fmodf(clockT * 24 + i * 19.3f, 578);
+                model(151.2f, z, 0); oy = snowY(150, z) + 2.6f;
                 box(0, 0.35f, 0, 0.6f, 0.08f, 0.35f, RGB(230,60,60)); box(0, 0.75f, -0.35f, 0.6f, 0.35f, 0.06f, RGB(230,60,60));
                 box(0, 2.1f, 0, 0.05f, 1.4f, 0.05f, RGB(70,75,90));
             }
@@ -2011,7 +2091,7 @@ int main(void) {
         }
         for (int i = 0; i < carN; i++) {
             int from = nv;
-            drawCar(i);
+            if (!(fpv && i == drive)) drawCar(i);
             cast(dbuf, from, nv, zshad, &zs, 90000, 0);
         }
         for (int i = 0; i < chestN; i++) {
@@ -2184,11 +2264,12 @@ int main(void) {
             box(gx, gy + 0.012f, muzzle, 0.01f, 0.01f, 0.01f, RGB(255,230,180));
         }
         if (!menu && drive < 0 && !fly && map != 4) draw(dbuf, gunAt, nv - gunAt);
-        if (!menu && riding && gear == 3) {          /* snowmobile cockpit */
+        if (!menu && fpv) {          /* snowmobile cockpit */
             int sledAt = nv;
             model(0, 0, 0);
             float turn = lx * 0.07f, shake = sinf(clockT * 40) * 0.004f * fminf(1, (fabsf(svx) + fabsf(svz)) / 8);
-            unsigned red = RGB(225,35,50), black = RGB(30,30,40), steel = RGB(170,175,190);
+            glRotatef(-lookP * 57.3f, 1, 0, 0); glRotatef(-lookA * 57.3f, 0, 1, 0);
+            unsigned red = drive >= 0 ? cars[drive].paint : RGB(225,35,50), black = RGB(30,30,40), steel = RGB(170,175,190);
             box(0, -0.72f + shake, -1.45f, 0.42f, 0.14f, 0.55f, red);
             box(0, -0.575f + shake, -1.45f, 0.07f, 0.008f, 0.55f, RGB(245,245,250));
             box(0, -0.55f + shake, -0.95f, 0.3f, 0.1f, 0.08f, black);
@@ -2201,6 +2282,10 @@ int main(void) {
                 box(k * 0.37f, y - 0.01f, z + 0.03f, 0.055f, 0.045f, 0.055f, RGB(255,140,40));
                 box(k * 0.45f, y - 0.11f, z + 0.14f, 0.07f, 0.07f, 0.12f, RGB(45,60,110));
                 box(k * 0.34f, -0.43f + shake, -1.05f, 0.015f, 0.14f, 0.015f, black);
+            }
+            if (drive >= 0 && !isBike[drive]) {              /* car: pillars and roof */
+                for (int k = -1; k <= 1; k += 2) box(k * 1.0f, -0.05f, -1.2f, 0.04f, 0.55f, 0.04f, black);
+                box(0, 0.56f, -1.2f, 1.05f, 0.05f, 0.05f, black); box(0, -0.66f, -1.0f, 1.1f, 0.18f, 0.2f, black);
             }
             glEnable(GL_DEPTH_TEST);
             draw(dbuf, sledAt, nv - sledAt);
@@ -2223,7 +2308,7 @@ int main(void) {
         if (!menu && !dead) {
             if (banner > 0) text(312, 190, 10, "AIRSTRIKE", RGB(255,200,50));
             if (blood && spawnT > 0) text(284, 200, 10, "BLOOD MOON", RGB(255,40,60));
-            if (riding && gear == 3) number(450, 440, 8, (int)(sqrtf(svx*svx + svz*svz) * 3.6f), RGB(60,240,220));
+            if (drive >= 0 || (riding && gear == 3)) number(450, 440, 8, (int)((drive >= 0 ? fabsf(cars[drive].v) : sqrtf(svx*svx + svz*svz)) * 3.6f), RGB(60,240,220));
         }
         unsigned white = RGB(255,255,255), cross = marker > 0 ? RGB(255,60,60) : white;
         if (!aim || marker > 0) {
@@ -2307,16 +2392,17 @@ int main(void) {
             text(348, 300, 6, "PRESS START", white);
         }
         if (paused) {
-            const char *items[5] = {"RESUME", skin == 0 ? "< STANDARD >" : (skin == 1 ? "< GOLD >" : "< DIAMOND >"), "RESTART", "MAPS", "QUIT"};
+            const char *items[6] = {"RESUME", skin == 0 ? "< STANDARD >" : (skin == 1 ? "< GOLD >" : "< DIAMOND >"), "FOV", "RESTART", "MAPS", "QUIT"};
             rect(0, 0, 960, 544, RGBA(12,4,35, choice == 1 ? 90 : 190));
             text(366, 110, 10, "PAUSED", RGB(40,240,255));
-            for (int i = 0; i < 5; i++) {
-                if (i == choice) rect(340, 225 + i * 70, 280, 50, RGBA(255,40,170,200));
-                text(480 - (strlen(items[i]) * 20 - 5) / 2.0f, 237 + i * 70, 5, items[i], white);
+            for (int i = 0; i < 6; i++) {
+                if (i == choice) rect(340, 190 + i * 58, 280, 50, RGBA(255,40,170,200));
+                text(480 - (strlen(items[i]) * 20 - 5) / 2.0f, 202 + i * 58, 5, items[i], white);
+                if (i == 2) number(540, 202 + i * 58, 5, fov, white);
             }
         }
         if (menu) {
-            static const char *names[5] = {"MIAMI", "DOME", "TERMINAL", "NUKETOWN", "SKI RESORT"};
+            static const char *names[8] = {"MIAMI", "DOME", "TERMINAL", "NUKETOWN", "SKI RESORT", "RUST", "HIGHRISE", "HIJACKED"};
             nv = hudAt;
             text(300, 60, 12, "VICE DEAD", RGB(255,60,150));
             text(358, 160, 5, "CHOOSE MAP", white);
