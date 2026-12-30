@@ -23,7 +23,7 @@
 #define RGB(r,g,b) RGBA(r,g,b,255)
 
 typedef struct { float x, y, z; unsigned c; } Vert;
-static Vert sbuf[420000], dbuf[220000], *buf = sbuf;
+static Vert sbuf[900000], dbuf[220000], *buf = sbuf;
 static int nv, cap = 420000;
 static float height[G][G];          /* floor or obstacle height */
 static int flow[G][G];
@@ -301,11 +301,12 @@ static void building(int cx, int cz, int w, int d, float h) {
 
 static void tower(int x, int z, int h);
 /* a solid box that also blocks movement up to its top */
+static unsigned wallC[G][G];
 static void prop(int x0, int z0, int x1, int z1, float y0, float h, unsigned c) {
     model(0, 0, 0);
     box((x0 + x1) / 2.0f, (y0 + h) / 2, (z0 + z1) / 2.0f, (x1 - x0) / 2.0f, (h - y0) / 2, (z1 - z0) / 2.0f, c);
     for (int i = x0; i < x1; i++)
-        for (int j = z0; j < z1; j++) height[i][j] = h;
+        for (int j = z0; j < z1; j++) { height[i][j] = h; wallC[i][j] = c; }
 }
 static void addChest(float x, float y, float z) {
     if (chestN < CHESTS) { chest[chestN].x = x; chest[chestN].y = y; chest[chestN].z = z; chestN++; }
@@ -370,11 +371,19 @@ static float floorAt(float x, float z);
 static void car(int x, int z, unsigned paint) {
     if (carN < 16) { cars[carN].x = x + 1; cars[carN].z = z + 2; cars[carN].yaw = 0; cars[carN].v = 0; cars[carN++].paint = paint; }
 }
+static int map;
 static char isBike[16];
 static void addBike(float x, float z) {
     if (carN < 16) { cars[carN].x = x; cars[carN].z = z; cars[carN].yaw = 0; cars[carN].v = 0; isBike[carN] = 1; cars[carN++].paint = RGB(120,230,40); }
 }
 static void drawCar(int i) {
+    if (map == 8 && !isBike[i]) {                                 /* RC buggy */
+        model(cars[i].x, cars[i].z, cars[i].yaw);
+        for (int k = 0; k < 4; k++) box(k & 1 ? 0.36f : -0.36f, 0.16f, k & 2 ? 0.4f : -0.4f, 0.1f, 0.16f, 0.16f, RGB(25,25,30));
+        box(0, 0.28f, 0, 0.27f, 0.09f, 0.55f, cars[i].paint); box(0, 0.44f, -0.05f, 0.2f, 0.08f, 0.22f, RGB(120,210,240));
+        box(0.18f, 0.8f, -0.45f, 0.012f, 0.45f, 0.012f, RGB(200,200,210)); box(0.18f, 1.27f, -0.45f, 0.05f, 0.05f, 0.05f, RGB(255,60,60));
+        return;
+    }
     if (isBike[i]) {
         model(cars[i].x, cars[i].z, cars[i].yaw);
         for (int k = -1; k <= 1; k += 2) { box(0, 0.38f, k * 0.75f, 0.08f, 0.38f, 0.38f, RGB(28,26,34)); box(0, 0.38f, k * 0.75f, 0.1f, 0.14f, 0.14f, RGB(200,205,215)); }
@@ -707,7 +716,9 @@ static void land(float x0, float z0, float st, unsigned c, float amp) {
         add(x, y, z, shade(c, fminf(1.12f, fmaxf(0.6f, l))));
     }
 }
+static unsigned floorC;
 static void arena(unsigned ground, unsigned far, float amp, unsigned speck) {
+    floorC = ground;
     for (int i = 0; i < 48; i++)
         for (int j = 0; j < 48; j++) land(i * 3, j * 3, 3, ground, 0);
     for (int x = -144; x < 288; x += 8)
@@ -720,12 +731,13 @@ static void arena(unsigned ground, unsigned far, float amp, unsigned speck) {
     }
 }
 static void blob(float x, float y, float z, float r, float ry, unsigned c) {
-    for (int i = 0; i < 8; i++)
-        for (int k = -2; k < 2; k++) {
-            float a = i * PI / 4, b = a + PI / 4, e = k * PI / 4, g = e + PI / 4;
+    int n = r < 0.5f ? 8 : 16, h = n / 4;                     /* big shapes get 4x the faces */
+    for (int i = 0; i < n; i++)
+        for (int k = -h; k < h; k++) {
+            float a = i * 2 * PI / n, b = a + 2 * PI / n, e = k * PI / (2 * h), g = e + PI / (2 * h);
             float p[4][3] = {{x+cosf(a)*cosf(e)*r, y+sinf(e)*ry, z+sinf(a)*cosf(e)*r}, {x+cosf(b)*cosf(e)*r, y+sinf(e)*ry, z+sinf(b)*cosf(e)*r},
                              {x+cosf(b)*cosf(g)*r, y+sinf(g)*ry, z+sinf(b)*cosf(g)*r}, {x+cosf(a)*cosf(g)*r, y+sinf(g)*ry, z+sinf(a)*cosf(g)*r}};
-            quad(p[0], p[1], p[2], p[3], shade(c, 0.82f + 0.1f * k - 0.14f * cosf(a - 0.6f)));
+            quad(p[0], p[1], p[2], p[3], shade(c, 0.82f + 0.2f * sinf((e + g) / 2) - 0.14f * cosf(a - 0.6f)));
         }
 }
 static void rock(int x, int z, int r) {
@@ -757,240 +769,10 @@ static void drum(int x, int z, int r, float h, unsigned c) {       /* storage ta
 static int planeN;
 static struct { float x, z, h, y, v, hx, hz; } plane[4];
 static void crate(int x, int z) { slab(x, z, x+2, z+2, 1.3f, RGB(150,110,65)); }
-static int map;                                   /* 0 Miami 1 desert 2 terminal 3 nuketown */
 static float startX = 52, startZ = 52;
 static int worldN;
 
 /* ========== NEW FUN MAPS (basic scaffolding) ========== */
-static void trampolinePark(void) {
-    model(0, 0, 0);
-    for (int i = 0; i < 7; i++) {                              /* roof trusses and strip lights */
-        float z = 8 + i * 22;
-        box(72, 10, z, 68, 0.15f, 0.2f, RGB(80,80,100));
-        for (int k = 0; k < 6; k++) box(17 + k * 22, 9.7f, z, 3, 0.08f, 0.5f, RGB(255,250,225));
-    }
-    arena(RGB(35,38,48), RGB(25,28,38), 0, RGB(50,55,65));
-    slab(4, 4, 140, 8, 9, RGB(255,90,140)); slab(4, 136, 140, 140, 9, RGB(90,200,255));
-    slab(4, 4, 8, 140, 9, RGB(255,200,60)); slab(136, 4, 140, 140, 9, RGB(160,90,255));
-    unsigned cols[4] = {RGB(80,220,255), RGB(255,90,160), RGB(255,210,70), RGB(140,255,120)};
-    for (int i = 0; i < 5; i++)
-        for (int j = 0; j < 5; j++) {
-            float x = 18 + i * 22, z = 18 + j * 22;
-            slab(x, z, x + 16, z + 16, 0.35f, cols[(i + j) % 4]);
-            slab(x - 1, z - 1, x, z + 17, 0.6f, RGB(40,40,50));
-            slab(x + 16, z - 1, x + 17, z + 17, 0.6f, RGB(40,40,50));
-        }
-    for (int i = 0; i < 18; i++)
-        prop(12 + (i % 9) * 14, 12 + (i / 9) * 60, 16 + (i % 9) * 14, 16 + (i / 9) * 60, 0.4f, 1.1f, cols[i % 4]);
-    addChest(72, 0.5f, 72); addChest(30, 0.5f, 30); addChest(110, 0.5f, 110);
-}
-static void moonMap(void) {
-    blob(150, 55, 160, 14, 14, RGB(50,120,230));
-    blob(143, 59, 148, 6, 4, RGB(70,170,90)); blob(155, 49, 147, 4, 3, RGB(235,240,250));
-    arena(RGB(190,185,175), RGB(150,145,135), 12, RGB(210,205,195));
-    for (int i = 0; i < 14; i++) {
-        float x = 15 + (i % 7) * 18, z = 20 + (i / 7) * 50;
-        rock(x, z, 3 + i % 4);
-        if (i % 3 == 0) rock(x + 6, z + 4, 2);
-    }
-    prop(60, 60, 68, 68, 0, 1.2f, RGB(200,200,210));
-    prop(62, 62, 66, 66, 1.2f, 3.5f, RGB(180,185,195));
-    box(64, 4.2f, 64, 1.2f, 0.8f, 1.2f, RGB(255,240,200));
-    prop(78, 70, 79, 71, 0, 3.5f, RGB(80,80,90));
-    box(80.5f, 3.2f, 70.5f, 1.5f, 0.8f, 0.05f, RGB(220,40,40));
-    for (int i = 0; i < 20; i++) rock(10 + (i * 17) % 120, 15 + (i * 23) % 110, 1 + i % 2);
-    addChest(64, 1.3f, 64); addChest(40, 0, 90); addChest(100, 0, 40);
-}
-static void catMap(void) {
-    arena(RGB(140,110,75), RGB(110,85,55), 5, RGB(180,140,90));
-    for (int i = 0; i < 6; i++) {
-        float x = 20 + (i % 3) * 40, z = 25 + (i / 3) * 50;
-        prop(x, z, x + 2, z + 2, 0, 4.5f, RGB(160,110,60));
-        prop(x - 3, z - 1, x + 5, z + 3, 1.8f, 2.1f, RGB(200,150,90));
-        prop(x - 2, z - 2, x + 4, z + 4, 3.2f, 3.5f, RGB(180,130,70));
-        blob(x + 1, 4.8f, z + 1, 1.4f, 0.8f, RGB(220,160,100));
-    }
-    for (int i = 0; i < 15; i++)
-        blob(15 + (i % 8) * 15, 0.4f, 18 + (i / 8) * 40, 0.45f, 0.45f, i % 2 ? RGB(255,80,120) : RGB(80,180,255));
-    for (int i = 0; i < 8; i++) {
-        prop(12 + (i % 4) * 30, 15 + (i / 4) * 55, 18 + (i % 4) * 30, 19 + (i / 4) * 55, 0, 0.3f, RGB(90,70,50));
-        blob(15 + (i % 4) * 30, 0.25f, 17 + (i / 4) * 55, 0.3f, 0.15f, RGB(200,180,140));
-    }
-    slab(100, 50, 120, 70, 3, RGB(80,160,200));
-    addChest(72, 0, 72); addChest(30, 0.5f, 40); addChest(110, 0.5f, 90);
-}
-static void spaceStation(void) {
-    arena(RGB(45,50,65), RGB(30,35,48), 0, RGB(70,80,100));
-    slab(20, 60, 124, 68, 0.2f, RGB(60,70,90));
-    slab(20, 58, 124, 60, 3.5f, RGB(80,90,110)); slab(20, 68, 124, 70, 3.5f, RGB(80,90,110));
-    for (int i = 0; i < 4; i++) {
-        float x = 30 + i * 24;
-        slab(x, 40, x + 14, 54, 0.2f, RGB(50,60,80));
-        slab(x, 38, x + 14, 40, 3, RGB(90,100,120));
-        slab(x, 54, x + 14, 56, 3, RGB(90,100,120));
-        box(x + 7, 2, 39.9f, 2, 1, 0.05f, RGB(100,180,220));
-        box(x + 7, 2, 55.1f, 2, 1, 0.05f, RGB(100,180,220));
-    }
-    for (int i = 0; i < 3; i++) prop(40 + i * 30, 59, 42 + i * 30, 61, 0, 2.8f, RGB(160,170,190));
-    for (int i = 0; i < 8; i++) prop(25 + (i % 4) * 25, 62 + (i / 4) * 8, 28 + (i % 4) * 25, 65 + (i / 4) * 8, 1.5f, 2.2f, RGB(70,80,100));
-    addChest(72, 0.3f, 64); addChest(40, 0.3f, 47);
-}
-static void aquarium(void) {
-    arena(RGB(15,50,80), RGB(10,35,60), 0, RGB(30,90,130));
-    for (int i = 0; i < 8; i++) {
-        slab(30 + i * 10, 40, 38 + i * 10, 42, 4.5f, RGB(60,140,180));
-        slab(30 + i * 10, 98, 38 + i * 10, 100, 4.5f, RGB(60,140,180));
-    }
-    slab(28, 40, 30, 100, 4.5f, RGB(60,140,180)); slab(110, 40, 112, 100, 4.5f, RGB(60,140,180));
-    for (int i = 0; i < 6; i++) {
-        slab(12, 20 + i * 18, 22, 32 + i * 18, 3.2f, RGB(80,170,210));
-        slab(118, 20 + i * 18, 128, 32 + i * 18, 3.2f, RGB(80,170,210));
-        box(17, 2.2f, 26 + i * 18, 3, 1.2f, 0.1f, RGB(100,200,230));
-    }
-    for (int i = 0; i < 4; i++) box(50 + i * 15, 2.5f, 70, 2.5f, 0.6f, 0.8f, RGB(80,90,110));
-    addChest(72, 0, 70); addChest(20, 0, 30); addChest(120, 0, 90);
-}
-static void pinball(void) {
-    arena(RGB(30,15,50), RGB(50,25,80), 0, RGB(255,200,60));
-    slab(8, 8, 136, 12, 3, RGB(200,40,60)); slab(8, 132, 136, 136, 3, RGB(200,40,60));
-    slab(8, 8, 12, 136, 3, RGB(200,40,60)); slab(132, 8, 136, 136, 3, RGB(200,40,60));
-    prop(40, 20, 55, 24, 0.5f, 1.2f, RGB(255,220,80));
-    prop(89, 20, 104, 24, 0.5f, 1.2f, RGB(255,220,80));
-    for (int i = 0; i < 8; i++) {
-        float x = 30 + (i % 4) * 25, z = 50 + (i / 4) * 30;
-        drum(x, z, 2, 1.8f, i % 2 ? RGB(255,80,120) : RGB(80,200,255));
-        box(x, 2.2f, z, 0.4f, 0.3f, 0.4f, RGB(255,255,200));
-    }
-    for (int i = 0; i < 5; i++) slab(50 + i * 4, 90, 54 + i * 4, 110, 0.4f + i * 0.3f, RGB(180,100,220));
-    addChest(72, 0.5f, 70); addChest(30, 0.5f, 40);
-}
-static void rollerRink(void) {
-    arena(RGB(160,180,200), RGB(130,150,170), 0, RGB(190,210,230));
-    flat(15, 15, 129, 129, 0.03f, RGB(210,225,240));
-    slab(12, 12, 132, 15, 1.2f, RGB(40,50,70)); slab(12, 129, 132, 132, 1.2f, RGB(40,50,70));
-    slab(12, 12, 15, 132, 1.2f, RGB(40,50,70)); slab(129, 12, 132, 132, 1.2f, RGB(40,50,70));
-    for (int i = 0; i < 6; i++) box(30 + i * 16, 5.5f, 72, 0.4f, 0.3f, 0.4f, i % 2 ? RGB(255,80,160) : RGB(80,200,255));
-    for (int i = 0; i < 4; i++) prop(20 + i * 28, 8, 28 + i * 28, 11, 0, 0.5f, RGB(60,70,90));
-    addChest(72, 0.1f, 72); addChest(40, 0.1f, 40);
-}
-static void toyStore(void) {
-    arena(RGB(230,210,170), RGB(200,180,140), 0, RGB(255,120,160));
-    for (int i = 0; i < 5; i++) {
-        float z = 25 + i * 20;
-        slab(20, z, 60, z + 3, 2.2f, RGB(180,140,100));
-        slab(80, z, 120, z + 3, 2.2f, RGB(180,140,100));
-        for (int k = 0; k < 6; k++) {
-            box(25 + k * 6, 1.4f, z + 1.5f, 0.6f, 0.5f, 0.6f, k % 3 == 0 ? RGB(255,80,80) : (k % 3 == 1 ? RGB(80,180,255) : RGB(255,200,60)));
-            box(85 + k * 6, 1.4f, z + 1.5f, 0.6f, 0.5f, 0.6f, k % 2 ? RGB(160,90,255) : RGB(80,220,120));
-        }
-    }
-    blob(72, 2.5f, 100, 3.5f, 4, RGB(160,100,60));
-    blob(72, 5.5f, 100, 2.2f, 2, RGB(180,120,80));
-    prop(50, 110, 70, 118, 0, 0.4f, RGB(40,40,50));
-    box(60, 0.7f, 114, 1.8f, 0.4f, 1.2f, RGB(255,60,60));
-    addChest(60, 0.5f, 114); addChest(30, 1.5f, 30); addChest(100, 1.5f, 50);
-}
-static void musicFest(void) {
-    arena(RGB(50,30,70), RGB(30,15,50), 0, RGB(255,60,140));
-    slab(40, 15, 104, 35, 1.8f, RGB(30,30,40));
-    slab(45, 12, 99, 15, 0.6f, RGB(40,40,50));
-    prop(38, 20, 42, 28, 0, 3.5f, RGB(20,20,30)); prop(102, 20, 106, 28, 0, 3.5f, RGB(20,20,30));
-    for (int i = 0; i < 8; i++) box(48 + i * 7, 4.5f, 25, 0.5f, 0.4f, 0.5f, i % 2 ? RGB(255,50,150) : RGB(50,200,255));
-    flat(50, 50, 94, 90, 0.04f, RGB(80,40,90));
-    for (int i = 0; i < 4; i++) prop(15 + i * 30, 110, 28 + i * 30, 118, 0, 2.2f, RGB(200,80,60));
-    addChest(72, 2, 25); addChest(30, 0, 70); addChest(110, 0, 80);
-}
-static void candyLand(void) {
-    arena(RGB(255,190,210), RGB(255,150,180), 6, RGB(255,100,160));
-    flat(20, 40, 124, 55, 0.05f, RGB(90,50,30));
-    flat(20, 90, 124, 105, 0.05f, RGB(90,50,30));
-    for (int i = 0; i < 10; i++) {
-        float x = 15 + (i % 5) * 25, z = 20 + (i / 5) * 80;
-        prop(x, z, x + 1, z + 1, 0, 4, RGB(255,255,255));
-        box(x + 0.5f, 3.5f, z + 0.5f, 0.6f, 0.8f, 0.6f, RGB(220,40,40));
-    }
-    for (int i = 0; i < 8; i++) blob(25 + (i % 4) * 30, 1.5f, 65 + (i / 4) * 20, 3 + i % 2, 2.2f, i % 3 == 0 ? RGB(255,80,120) : (i % 3 == 1 ? RGB(80,200,255) : RGB(255,200,60)));
-    for (int i = 0; i < 4; i++) house(30 + i * 25, 115, 10, 8, RGB(180,120,70), RGB(255,200,150));
-    addChest(72, 0, 72); addChest(40, 1, 30); addChest(100, 1, 100);
-}
-static void baggageClaim(void) {
-    arena(RGB(70,75,85), RGB(50,55,65), 0, RGB(180,185,195));
-    for (int i = 0; i < 3; i++) {
-        float z = 35 + i * 35;
-        slab(25, z, 115, z + 6, 0.7f, RGB(40,45,55));
-        for (int k = 0; k < 8; k++) box(30 + k * 10, 1.1f, z + 3, 0.8f, 0.5f, 0.6f, k % 3 == 0 ? RGB(40,80,160) : (k % 3 == 1 ? RGB(160,40,40) : RGB(40,40,40)));
-    }
-    for (int i = 0; i < 6; i++) prop(15 + (i % 3) * 40, 20 + (i / 3) * 80, 22 + (i % 3) * 40, 26 + (i / 3) * 80, 0, 1.1f, RGB(200,60,60));
-    for (int i = 0; i < 3; i++) box(70, 3.5f, 32 + i * 35, 4, 1, 0.1f, RGB(255,200,60));
-    addChest(70, 0.8f, 38); addChest(40, 0, 70); addChest(100, 0, 100);
-}
-static void laundromat(void) {
-    arena(RGB(190,195,205), RGB(160,165,175), 0, RGB(100,140,180));
-    for (int r = 0; r < 3; r++)
-        for (int i = 0; i < 6; i++) {
-            float x = 18 + i * 18, z = 25 + r * 35;
-            prop(x, z, x + 5, z + 6, 0, 1.9f, RGB(170,180,195));
-            box(x + 2.5f, 1.4f, z + 3, 1.2f, 0.8f, 0.1f, RGB(80,140,200));
-            box(x + 2.5f, 0.6f, z + 3, 0.3f, 0.2f, 0.1f, RGB(40,40,50));
-        }
-    for (int i = 0; i < 4; i++) prop(30 + i * 25, 110, 42 + i * 25, 116, 0, 0.9f, RGB(200,200,210));
-    for (int i = 0; i < 10; i++) box(20 + (i % 5) * 22, 0.4f, 15 + (i / 5) * 100, 0.25f, 0.4f, 0.25f, i % 2 ? RGB(80,180,255) : RGB(255,120,80));
-    addChest(72, 0, 72); addChest(30, 1, 30); addChest(110, 1, 90);
-}
-static void trexMap(void) {
-    arena(RGB(100,120,80), RGB(80,100,65), 8, RGB(140,160,110));
-    for (int i = 0; i < 8; i++) {
-        float x = 20 + (i % 4) * 28, z = 25 + (i / 4) * 50;
-        prop(x, z, x + 6, z + 6, 0, 2 + i % 3, RGB(140,130,110));
-        if (i % 2) prop(x + 1, z + 1, x + 3, z + 3, 2, 3.5f, RGB(120,110,90));
-    }
-    for (int i = 0; i < 6; i++) box(40 + i * 8, 2.5f, 70, 0.4f, 2, 1.5f, RGB(200,190,170));
-    addChest(72, 0, 72); addChest(30, 1, 40);
-}
-static void escalatorMap(void) {
-    arena(RGB(50,55,65), RGB(35,40,50), 0, RGB(180,185,195));
-    for (int i = 0; i < 18; i++) {
-        float z = 12 + i * 6.5f, h = 0.3f + i * 0.35f;
-        slab(45, z, 99, z + 4, h, RGB(70,75,90));
-        slab(43, z, 45, z + 4, h + 0.8f, RGB(40,45,55));
-        slab(99, z, 101, z + 4, h + 0.8f, RGB(40,45,55));
-    }
-    slab(30, 10, 114, 14, 0.2f, RGB(60,65,80));
-    slab(30, 128, 114, 132, 6.5f, RGB(60,65,80));
-    addChest(72, 0.4f, 20); addChest(72, 6, 120);
-}
-static void balloonMap(void) {
-    arena(RGB(160,200,240), RGB(120,170,220), 0, RGB(255,120,160));
-    unsigned bc[5] = {RGB(255,80,100), RGB(80,180,255), RGB(255,200,60), RGB(160,90,255), RGB(80,220,140)};
-    for (int i = 0; i < 40; i++) {
-        float x = 15 + (i % 8) * 15, z = 15 + (i / 8) * 22;
-        blob(x, 2.5f + (i % 3) * 0.8f, z, 1.6f + (i % 4) * 0.3f, 2.0f, bc[i % 5]);
-        prop(x, z, x + 0.1f, z + 0.1f, 0, 2.2f, RGB(40,40,40));
-    }
-    for (int i = 0; i < 12; i++) blob(30 + i * 7, 4 + sinf(i * 0.5f) * 1.5f, 70, 1.4f, 1.6f, bc[i % 5]);
-    addChest(72, 0, 72); addChest(40, 1, 40); addChest(100, 1, 100);
-}
-static void playAsZombie(void) {
-    arena(RGB(40,25,35), RGB(25,12,20), 0, RGB(70,35,45));
-    for (int i = 0; i < 9; i++) {
-        float x = 20 + (i % 3) * 35, z = 25 + (i / 3) * 35;
-        prop(x, z, x + 12, z + 12, 0, 3 + i % 4, RGB(60,50,55));
-        if (i % 2) prop(x + 2, z + 2, x + 6, z + 6, 3, 5, RGB(50,40,45));
-    }
-    for (int i = 0; i < 6; i++) slab(15 + i * 20, 110, 22 + i * 20, 114, 1.5f, RGB(120,80,50));
-    addChest(72, 0, 72); addChest(40, 1, 50);
-}
-static void lavaChairs(void) {
-    arena(RGB(160,30,15), RGB(120,15,8), 0, RGB(255,70,30));
-    for (int i = 0; i < 16; i++) {
-        float x = 18 + (i % 4) * 28, z = 22 + (i / 4) * 28;
-        prop(x, z, x + 4, z + 4, 0, 0.7f, RGB(30,30,40));
-        box(x + 2, 1.1f, z + 2, 0.3f, 0.5f, 0.3f, RGB(40,40,50));
-        box(x + 2, 1.6f, z + 1.2f, 1.2f, 0.8f, 0.15f, RGB(50,50,60));
-    }
-    for (int i = 0; i < 4; i++) prop(40 + i * 20, 60, 48 + i * 20, 68, 0, 1.4f, RGB(80,60,40));
-    addChest(72, 0.8f, 72); addChest(30, 0.8f, 30); addChest(110, 0.8f, 110);
-}
 static void walls(unsigned c, float h) {           /* big 116 m arenas */
     slab(14, 14, 130, 15, h, c); slab(14, 129, 130, 130, h, c); slab(13, 14, 14, 130, h, c); slab(130, 14, 131, 130, h, c);
 }
@@ -1078,10 +860,376 @@ static void neonalley(void) {
     neonCat(59, 1.1f, 41); neonCat(70, 0, 56);
     addChest(72, 0, 42); addChest(35, 0, 35); addChest(99, 0, 79); addChest(57, 0, 121);
 }
+static void tube(float ax, float ay, float az, float ar, float bx, float by, float bz, float br,
+                 float depth, unsigned c);
+/* ---------- Rebuilt maps: per-vertex baked lighting ---------- */
+static struct { float x, z, r; unsigned c; } lamp_[24];
+static int lampN;
+static void light(float x, float z, float r, unsigned c) { lamp_[lampN].x = x; lamp_[lampN].z = z; lamp_[lampN].r = r; lamp_[lampN++].c = c; }
+static unsigned lit(unsigned base, float x, float z, float amb) {
+    float L[3] = {amb, amb, amb * 1.15f}, o[3];
+    for (int i = 0; i < lampN; i++) {
+        float dx = x - lamp_[i].x, dz = z - lamp_[i].z, k = 1 - (dx * dx + dz * dz) / (lamp_[i].r * lamp_[i].r);
+        if (k > 0) for (int c = 0; c < 3; c++) L[c] += k * k * ((lamp_[i].c >> (c * 8)) & 255) / 255.0f;
+    }
+    for (int c = 0; c < 3; c++) o[c] = fminf(255, ((base >> (c * 8)) & 255) * L[c]);
+    return RGB(o[0], o[1], o[2]);
+}
+static void solid(int x0, int z0, int x1, int z1, float h) {
+    for (int i = x0; i < x1; i++) for (int j = z0; j < z1; j++) height[i][j] = h;
+}
+static void shadow(float x, float z, float r) {                  /* soft contact shadow */
+    for (int i = 0; i < 12; i++) {
+        float a = i * PI / 6, b = a + PI / 6;
+        ground(shad, &shadN, x, z, RGBA(5,0,15,150));
+        ground(shad, &shadN, x + cosf(a) * r, z + sinf(a) * r, RGBA(5,0,15,0));
+        ground(shad, &shadN, x + cosf(b) * r, z + sinf(b) * r, RGBA(5,0,15,0));
+    }
+}
+static void block3(float x0, float z0, float x1, float z1, float y0, float y1, unsigned c) {
+    model(0, 0, 0); box((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2, (x1 - x0) / 2, (y1 - y0) / 2, (z1 - z0) / 2, c);
+}
+static void room(unsigned floor_, unsigned wall, int planks, float amb) {   /* 64 m hall, x and z 40..104 */
+    for (int x = 40; x < 104; x++)
+        for (int z = 40; z < 104; z++) {
+            float k = planks ? 0.85f + ((x * 7 + (z + x * 3) / 5 * 13) % 9) * 0.035f : ((x / 4 + z / 4) & 1 ? 0.94f : 1.04f);
+            float px_[4] = {x, x + 0.97f, x + 0.97f, x}, pz_[4] = {z, z, z + 1, z + 1};
+            const int o[6] = {0,1,2,0,2,3};
+            for (int v = 0; v < 6; v++) add(px_[o[v]], 0, pz_[o[v]], lit(shade(floor_, k), px_[o[v]], pz_[o[v]], amb));
+        }
+    for (int s = 0; s < 4; s++)
+        for (int u = 40; u < 104; u += 2)
+            for (int y = 0; y < 10; y += 2) {
+                float e = s & 1 ? 104 : 40, x0 = s < 2 ? u : e, z0 = s < 2 ? e : u, x1 = s < 2 ? u + 2 : e, z1 = s < 2 ? e : u + 2;
+                unsigned w = shade(wall, (y == 0 ? 0.6f : 1 - y * 0.05f) * (u % 8 ? 1 : 0.8f));
+                unsigned c0 = lit(w, x0, z0, amb), c1 = lit(w, x1, z1, amb);
+                add(x0, y, z0, c0); add(x1, y, z1, c1); add(x1, y + 2, z1, shade(c1, 0.92f));
+                add(x0, y, z0, c0); add(x1, y + 2, z1, shade(c1, 0.92f)); add(x0, y + 2, z0, shade(c0, 0.92f));
+            }
+    solid(39, 39, 105, 40, 10); solid(39, 104, 105, 105, 10); solid(39, 40, 40, 104, 10); solid(104, 40, 105, 104, 10);
+    model(0, 0, 0);
+    flat(40, 40, 104, 104, 10, shade(wall, 0.3f));
+    for (int z = 46; z < 104; z += 10) block3(40, z, 104, z + 0.4f, 9.3f, 10, RGB(45,45,55));
+}
+static void trampolinePark(void) {
+    static const unsigned pad[2] = {RGB(30,95,200), RGB(235,120,30)};
+    lampN = 0;
+    for (int i = 0; i < 9; i++) light(52 + (i % 3) * 20, 52 + (i / 3) * 20, 17, i == 4 ? RGB(255,240,220) : RGB(170,160,145));
+    light(40, 72, 14, RGB(30,120,200)); light(104, 72, 14, RGB(200,40,130));
+    room(RGB(75,78,92), RGB(62,66,90), 0, 0.45f);
+    for (int i = 0; i < 5; i++)
+        for (int j = 0; j < 4; j++) {
+            float x = 52 + i * 8, z = 58 + j * 8;
+            solid(x, z, x + 8, z + 8, 0.35f);
+            block3(x, z, x + 8, z + 8, 0, 0.3f, pad[(i + j) & 1]);                  /* padded frame */
+            model(0, 0, 0);
+            flat(x + 0.9f, z + 0.9f, x + 7.1f, z + 7.1f, 0.32f, lit(RGB(38,40,48), x + 4, z + 4, 0.6f));   /* mat */
+            flat(x + 3.2f, z + 3.9f, x + 4.8f, z + 4.1f, 0.33f, RGB(200,205,215));
+            flat(x + 3.9f, z + 3.2f, x + 4.1f, z + 4.8f, 0.331f, RGB(200,205,215));
+        }
+    for (int k = 0; k <= 8; k++) for (int e = 0; e < 2; e++) {                      /* safety net */
+        float x = e ? 92.3f : 51.7f, z = 58 + k * 4;
+        model(0, 0, 0); tube(x, 0, z, 0.09f, x, 3, z, 0.09f, 1, RGB(190,195,205));
+        if (k < 8) for (float y = 1; y <= 3; y += 0.5f) tube(x, y, z, y == 3 ? 0.06f : 0.012f, x, y, z + 4, y == 3 ? 0.06f : 0.012f, 1, y == 3 ? RGB(60,200,255) : RGB(110,115,135));
+    }
+    model(0, 0, 0);
+    for (int i = 0; i < 260; i++) {                                                 /* foam pit */
+        float x = 43 + rand() % 120 * 0.1f, z = 91 + rand() % 110 * 0.1f, y = 0.2f + rand() % 4 * 0.12f;
+        model(x, z, rand() % 63 * 0.1f); box(0, y, 0, 0.32f, 0.22f, 0.32f, i % 3 == 0 ? RGB(40,110,190) : i % 3 == 1 ? RGB(200,70,140) : RGB(225,180,50));
+    }
+    block3(42.4f, 90, 56, 90.5f, 0, 0.7f, RGB(30,95,200)); block3(55.5f, 90, 56, 103, 0, 0.7f, RGB(30,95,200));
+    for (int i = 0; i < 9; i++) { float x = 52 + (i % 3) * 20, z = 52 + (i / 3) * 20;   /* high bay lamps */
+        model(0, 0, 0); tube(x, 10, z, 0.04f, x, 8.4f, z, 0.04f, 1, RGB(30,30,35)); tube(x, 8.4f, z, 0.25f, x, 7.8f, z, 0.9f, 1, RGB(60,65,75));
+        flat(x - 0.65f, z - 0.65f, x + 0.65f, z + 0.65f, 7.82f, RGB(255,248,225)); }
+    halo(40.05f, 40, 40.05f, 104, 4, 1.6f, RGBA(40,190,255,110)); halo(103.95f, 40, 103.95f, 104, 4, 1.6f, RGBA(255,50,160,110));
+    block3(40, 40, 40.15f, 104, 3.9f, 4.1f, RGB(150,235,255)); block3(103.85f, 40, 104, 104, 3.9f, 4.1f, RGB(255,150,210));
+    block3(70, 40, 74, 40.2f, 0, 3.4f, RGB(25,25,30)); block3(70.7f, 40.1f, 73.3f, 40.3f, 3.7f, 4.4f, RGB(60,240,130));
+    addChest(72, 0.35f, 74); addChest(46, 0, 46); addChest(98, 0, 98);
+}
+static void moonMap(void) {
+    static const float C[10][3] = {{38,40,9},{104,34,13},{112,96,8},{34,104,12},{72,116,6},{58,28,4},{124,62,5},{20,70,5},{90,78,3},{50,78,3}};
+    model(0, 0, 0);
+    for (int i = -20; i < 116; i++)
+        for (int k = -20; k < 116; k++) {
+            float P[4][3], S[4];
+            for (int v = 0; v < 4; v++) {
+                float x = (i + (v == 1 || v == 2)) * 1.5f, z = (k + (v >= 2)) * 1.5f, y = 0, s = 0.86f + 0.07f * sinf(x * 0.21f + sinf(z * 0.13f) * 2) + 0.05f * sinf(z * 0.57f + x * 0.31f);
+                for (int c = 0; c < 10; c++) {
+                    float dx = x - C[c][0], dz = z - C[c][1], d = sqrtf(dx * dx + dz * dz) / C[c][2];
+                    if (d < 1) { s *= 0.55f + 0.4f * d + (dx + dz > 0 ? 0.18f * d : -0.1f); }
+                    else if (d < 1.35f) { float r = 1 - fabsf(d - 1.15f) / 0.2f; if (r > 0) { y += r * 0.25f; s *= 1 + r * 0.3f; } }
+                }
+                if (x < 0 || z < 0 || x > 144 || z > 144) { float out = fmaxf(fmaxf(-x, x - 144), fmaxf(-z, z - 144)); y += out * (0.3f + 0.2f * sinf(x * 0.11f) * sinf(z * 0.09f)); }
+                P[v][0] = x; P[v][1] = y; P[v][2] = z; S[v] = s;
+            }
+            const int o[6] = {0,1,2,0,2,3};
+            for (int v = 0; v < 6; v++) add(P[o[v]][0], P[o[v]][1], P[o[v]][2], shade(RGB(168,166,162), fminf(1.4f, S[o[v]])));
+        }
+    for (int i = 0; i < 90; i++) {                                                  /* boulders */
+        float x = 14 + rand() % 116, z = 14 + rand() % 116, r = 0.25f + rand() % 100 * (i % 9 ? 0.005f : 0.022f);
+        if (fabsf(x - 72) < 12 && fabsf(z - 60) < 14) continue;
+        model(0, 0, 0); blob(x, r * 0.35f, z, r, r * 0.7f, RGB(125,122,118)); shadow(x + r * 0.5f, z + r * 0.3f, r * 1.8f);
+        if (r > 1) solid(x - 1, z - 1, x + 1, z + 1, r);
+    }
+    model(0, 0, 0);                                                                 /* lander */
+    for (int i = 0; i < 8; i++) { float a = i * PI / 4, b = a + PI / 4;
+        float p[4][3] = {{72+cosf(a)*3,1.6f,68+sinf(a)*3}, {72+cosf(b)*3,1.6f,68+sinf(b)*3}, {72+cosf(b)*3,3.6f,68+sinf(b)*3}, {72+cosf(a)*3,3.6f,68+sinf(a)*3}};
+        float t[3] = {72, 3.6f, 68};
+        quad(p[0], p[1], p[2], p[3], shade(RGB(215,165,55), 0.65f + 0.35f * (i & 1))); quad(p[3], p[2], t, t, RGB(150,150,160)); }
+    for (int i = 0; i < 4; i++) { float a = i * PI / 2 + PI / 4, x = 72 + cosf(a) * 4.8f, z = 68 + sinf(a) * 4.8f;
+        tube(x, 0.1f, z, 0.12f, 72 + cosf(a) * 2.8f, 2.8f, 68 + sinf(a) * 2.8f, 0.14f, 1, RGB(190,190,200));
+        tube(x, 0, z, 0.65f, x, 0.18f, z, 0.45f, 1, RGB(215,165,55)); }
+    block3(70.5f, 66.8f, 73.5f, 69.2f, 3.6f, 5.6f, RGB(205,208,216)); block3(71.3f, 66.7f, 72.7f, 66.85f, 4.4f, 5.1f, RGB(30,45,80));
+    for (int k = 0; k < 8; k++) tube(71.5f, 0.3f + k * 0.4f, 63.8f + k * 0.17f, 0.05f, 72.5f, 0.3f + k * 0.4f, 63.8f + k * 0.17f, 0.05f, 1, RGB(200,200,210));
+    tube(73, 5.6f, 68, 0.05f, 74, 6.8f, 68.5f, 0.05f, 1, RGB(200,200,210)); blob(74, 6.9f, 68.5f, 0.9f, 0.25f, RGB(225,228,235));
+    solid(70, 66, 74, 70, 5.6f); shadow(73.5f, 69, 7);
+    tube(62, 0, 62, 0.06f, 62, 4, 62, 0.06f, 1, RGB(210,210,215));                  /* flag */
+    for (int s = 0; s < 6; s++) block3(62.05f, 61.97f, 64.6f, 62.03f, 2.4f + s * 0.25f, 2.65f + s * 0.25f, s & 1 ? RGB(235,235,240) : RGB(190,45,55));
+    block3(86, 60, 90, 63, 0.7f, 1.2f, RGB(190,192,200)); block3(87, 60.8f, 88, 62.2f, 1.2f, 2, RGB(60,62,75)); solid(86, 60, 90, 63, 1.2f);
+    for (int i = 0; i < 4; i++) { float x = 86.4f + (i & 1) * 3.2f, z = 59.8f + (i / 2) * 3.4f; model(0, 0, 0); tube(x, 0.6f, z - 0.25f, 0.6f, x, 0.6f, z + 0.25f, 0.6f, 1, RGB(50,50,58)); }
+    shadow(88.5f, 62, 3.5f);
+    for (int z = 16; z < 62; z++) { float x = 88 - sinf(z * 0.09f) * 6 * (60 - z) / 40.0f; flat(x - 1.6f, z, x - 1.1f, z + 0.6f, 0.04f, RGB(105,102,100)); flat(x + 1.1f, z, x + 1.6f, z + 0.6f, 0.04f, RGB(105,102,100)); }
+    model(0, 0, 0); blob(120, 70, 190, 18, 18, RGB(45,105,200)); blob(112, 76, 176, 7, 5, RGB(70,150,95)); blob(128, 63, 175, 6, 4, RGB(230,238,250));
+    addChest(72, 0, 74); addChest(40, 0.1f, 90); addChest(104, 0.1f, 40);
+}
+static void catMap(void) {                               /* a giant's living room at night */
+    lampN = 0;
+    light(46, 46, 26, RGB(255,170,80)); light(98, 46, 22, RGB(230,150,90)); light(72, 101, 28, RGB(255,110,40));
+    light(72, 68, 24, RGB(130,120,130)); light(100, 80, 24, RGB(70,100,190));
+    room(RGB(155,100,60), RGB(105,85,95), 1, 0.4f);
+    model(0, 0, 0);
+    for (int r = 0; r < 5; r++)                                                     /* round rug */
+        for (int i = 0; i < 32; i++) { float a = i * PI / 16, b = a + PI / 16, q = 13 - r * 2.6f, y = 0.02f + r * 0.004f;
+            unsigned c = lit(r & 1 ? RGB(225,205,170) : RGB(150,45,60), 72, 68, 0.55f);
+            add(72, y, 68, c); add(72 + cosf(a) * q, y, 68 + sinf(a) * q, shade(c, 0.85f)); add(72 + cosf(b) * q, y, 68 + sinf(b) * q, shade(c, 0.85f)); }
+    block3(58, 84, 86, 91, 0.3f, 1.2f, RGB(45,100,105)); block3(58, 89.5f, 86, 91.5f, 1.2f, 3.6f, RGB(40,90,95));   /* sofa */
+    block3(56, 84, 58.5f, 91.5f, 0, 2.2f, RGB(40,90,95)); block3(85.5f, 84, 88, 91.5f, 0, 2.2f, RGB(40,90,95));
+    for (int i = 0; i < 3; i++) { model(0, 0, 0); blob(63 + i * 9, 1.4f, 86.7f, 4.3f, 0.45f, RGB(60,125,128)); blob(63 + i * 9, 2.4f, 89.3f, 3.6f, 1.2f, RGB(55,115,120)); }
+    blob(60, 2.2f, 87, 1.2f, 1, RGB(225,165,60)); solid(58, 84, 86, 91, 1.2f); solid(56, 84, 58, 91, 2.2f); solid(86, 84, 88, 91, 2.2f); shadow(72, 85, 14);
+    static const float T_[4][2] = {{52,56},{92,56},{50,80},{94,76}};
+    for (int i = 0; i < 4; i++) { float x = T_[i][0], z = T_[i][1];                 /* cat trees */
+        block3(x - 2, z - 2, x + 2, z + 2, 0, 0.3f, RGB(170,140,110));
+        model(0, 0, 0); tube(x, 0, z, 0.45f, x, 6, z, 0.45f, 1, RGB(195,160,110));
+        for (int k = 0; k < 14; k++) tube(x, 0.4f + k * 0.28f, z, 0.49f, x, 0.48f + k * 0.28f, z, 0.49f, 1, RGB(150,115,75));
+        for (int k = 0; k < 3; k++) { float px_ = x + (k == 1 ? -1.3f : 1.1f), y = 2.4f + k * 1.7f; blob(px_, y, z, 1.5f, 0.22f, RGB(120,95,130)); blob(px_, y + 0.15f, z, 1.1f, 0.2f, RGB(175,145,185)); }
+        tube(x + 2.2f, 2.3f, z, 0.02f, x + 2.2f, 1.3f, z, 0.02f, 1, RGB(230,230,230)); blob(x + 2.2f, 1.15f, z, 0.22f, 0.22f, RGB(220,60,70));
+        solid(x, z, x + 1, z + 1, 6); shadow(x, z, 3.5f); }
+    static const float Y_[3][3] = {{64,54,1.3f},{84,72,0.9f},{58,70,0.7f}};
+    for (int i = 0; i < 3; i++) { float x = Y_[i][0], z = Y_[i][1], r = Y_[i][2]; unsigned c = i == 1 ? RGB(60,140,210) : RGB(205,55,85);
+        model(0, 0, 0); blob(x, r, z, r, r, c); shadow(x, z, r * 1.7f);
+        for (int k = 0; k < 24; k++) { float a = k * PI / 12, t = k % 3 * 0.9f;     /* wound strands and a trailing end */
+            tube(x + cosf(a) * r * 1.02f, r + sinf(a) * r * cosf(t), z + sinf(a) * r * sinf(t), 0.04f, x + cosf(a + PI / 12) * r * 1.02f, r + sinf(a + PI / 12) * r * cosf(t), z + sinf(a + PI / 12) * r * sinf(t), 0.04f, 1, shade(c, 1.25f));
+            tube(x + k * 0.3f, 0.06f, z + r + sinf(k * 0.6f), 0.05f, x + (k + 1) * 0.3f, 0.06f, z + r + sinf((k + 1) * 0.6f), 0.05f, 1, c); } }
+    for (int i = 0; i < 2; i++) { float x = 45 + i * 4, z = 96;                     /* food bowls */
+        model(0, 0, 0); tube(x, 0, z, 1.5f, x, 0.6f, z, 1.8f, 1, i ? RGB(60,130,200) : RGB(200,70,80));
+        for (int k = 0; k < 40; k++) blob(x + cosf(k * 2.4f) * k * 0.035f, 0.62f, z + sinf(k * 2.4f) * k * 0.035f, 0.16f, 0.12f, i ? RGB(80,170,230) : RGB(140,90,50));
+        shadow(x, z, 2.5f); solid(x - 1, z - 1, x + 1, z + 1, 0.5f); }
+    block3(64, 102.6f, 80, 104, 0, 5, RGB(120,60,50)); block3(63, 102.2f, 81, 104, 5, 5.5f, RGB(80,50,35)); block3(67, 102.4f, 77, 102.6f, 0, 3, RGB(15,8,8));
+    model(0, 0, 0); for (int i = 0; i < 9; i++) tube(68 + i, 0.2f, 102, 0.45f, 68.3f + i, 1.2f + i % 3 * 0.5f, 102.1f, 0.02f, 1, i & 1 ? RGB(255,200,60) : RGB(255,110,30));
+    glowPool(72, 99, 7, RGBA(255,110,30,90));
+    block3(103.7f, 70, 104, 90, 3, 8, RGB(60,95,165)); for (int k = 0; k <= 4; k++) block3(103.5f, 70 + k * 5 - 0.2f, 104, 70 + k * 5 + 0.2f, 3, 8, RGB(225,220,210));
+    model(0, 0, 0); blob(103.4f, 6.8f, 76, 0.9f, 0.9f, RGB(255,250,220)); glowPool(98, 80, 8, RGBA(80,130,255,70));
+    for (int s = 0; s < 4; s++) { block3(40, 58, 41.5f, 82, s * 1.8f, s * 1.8f + 0.15f, RGB(85,55,35));   /* bookshelf */
+        for (int k = 0; k < 40; k++) block3(40.2f, 58.3f + k * 0.58f, 41.2f, 58.75f + k * 0.58f, s * 1.8f + 0.15f, s * 1.8f + 1.1f + k * 7 % 5 * 0.1f, k % 4 == 0 ? RGB(150,50,55) : k % 4 == 1 ? RGB(50,90,120) : k % 4 == 2 ? RGB(185,140,70) : RGB(70,110,75)); }
+    solid(40, 58, 42, 82, 7);
+    addChest(72, 1.2f, 87); addChest(46, 0, 46); addChest(98, 0, 98);
+}
+#define K(x0,z0,x1,z1,y0,y1,c) block3(x0,z0,x1,z1,y0,y1,c)
+#define S(x0,z0,x1,z1,h,c) (block3(x0,z0,x1,z1,0,h,c), solid(x0,z0,x1,z1,h))
+#define O(x,y,z,r,c) blob(x,y,z,r,r,c)
+#define T(x,y,z,X,Y,Z,r,c) tube(x,y,z,r,X,Y,Z,r,1,c)
+static const unsigned hue[5] = {RGB(225,65,80), RGB(55,140,220), RGB(240,185,50), RGB(70,175,110), RGB(150,90,200)};
+static void grid(unsigned c, float amb) {                      /* nine warm-white overhead lights */
+    for (int i = 0; i < 9; i++) light(52 + i % 3 * 20, 52 + i / 3 * 20, 18, c);
+    (void)amb;
+}
+static void field(unsigned a, unsigned b, float amb, unsigned edge, float h) {   /* open air, 30..114 */
+    model(0, 0, 0);
+    for (int x = -20; x < 164; x += 2)
+        for (int z = -20; z < 164; z += 2) {
+            float n = 0.5f + 0.5f * sinf(x * 0.17f + sinf(z * 0.11f) * 2) * cosf(z * 0.14f);
+            unsigned c = shade(n > 0.5f ? a : b, 0.9f + ((x * 7 + z * 3) & 15) * 0.012f);
+            const int o[6][2] = {{0,0},{2,0},{2,2},{0,0},{2,2},{0,2}};
+            for (int v = 0; v < 6; v++) add(x + o[v][0], 0, z + o[v][1], lit(c, x + o[v][0], z + o[v][1], amb));
+        }
+    for (int u = 30; u < 114; u += 2) { K(u, 29.5f, u + 1.8f, 30, 0, h, edge); K(u, 114, u + 1.8f, 114.5f, 0, h, edge);
+        K(29.5f, u, 30, u + 1.8f, 0, h, edge); K(114, u, 114.5f, u + 1.8f, 0, h, edge); }
+    solid(29, 29, 115, 30, 9); solid(29, 114, 115, 115, 9); solid(29, 30, 30, 114, 9); solid(114, 30, 115, 114, 9);
+}
+static void spaceStation(void) {
+    grid(RGB(150,170,200), 0); room(RGB(100,110,130), RGB(150,160,178), 0, 0.35f);
+    for (int s = 0; s < 2; s++) { float x = s ? 103.8f : 40.2f;                     /* big windows to space */
+        for (int z = 46; z < 98; z += 13) { K(x - 0.1f, z, x + 0.1f, z + 10, 1.5f, 6.5f, RGB(8,10,28));
+            for (int k = 0; k < 18; k++) K(x - 0.13f, z + k * 37 % 97 * 0.1f, x + 0.13f, z + k * 37 % 97 * 0.1f + 0.08f, 1.8f + k * 29 % 44 * 0.1f, 1.88f + k * 29 % 44 * 0.1f, RGB(255,255,255));
+            K(x - 0.2f, z - 0.3f, x + 0.2f, z + 10.3f, 1.2f, 1.5f, RGB(215,220,232)); K(x - 0.2f, z - 0.3f, x + 0.2f, z + 10.3f, 6.5f, 6.8f, RGB(215,220,232)); } }
+    S(68, 68, 76, 76, 1, RGB(70,80,100)); model(0, 0, 0); T(72,1,72, 72,8,72, 1.2f, RGB(80,230,255)); O(72,4.5f,72, 2, RGB(170,250,255)); glowPool(72, 72, 12, RGBA(40,200,255,80));
+    for (int i = 0; i < 4; i++) { int x = i & 1 ? 88 : 50, z = i & 2 ? 86 : 56; S(x, z, x + 6, z + 2, 1.2f, RGB(55,62,82));
+        for (int k = 0; k < 3; k++) K(x + 0.4f + k * 1.9f, z + 0.9f, x + 1.8f + k * 1.9f, z + 1.1f, 1.3f, 2.3f, k & 1 ? RGB(90,255,160) : RGB(80,180,255)); }
+    for (int x = 42; x < 104; x += 3) { model(0, 0, 0); T(x,8.6f,42, x + 3,8.6f,42, 0.3f, RGB(200,130,60)); K(x, 94, x + 1.5f, 95, 0.02f, 0.05f, RGB(240,195,40)); }
+    addChest(72, 0, 92); addChest(44, 0, 44); addChest(99, 0, 72);
+}
+static void aquarium(void) {
+    for (int i = 0; i < 4; i++) { light(43, 50 + i * 16, 14, RGB(40,170,220)); light(101, 50 + i * 16, 14, RGB(40,150,230)); }
+    light(72, 72, 30, RGB(60,100,140)); room(RGB(40,60,85), RGB(25,45,75), 0, 0.3f);
+    for (int s = 0; s < 2; s++) for (int t = 0; t < 4; t++) { int x = s ? 96 : 40, z = 46 + t * 14; float f = s ? 95.9f : 48.1f;
+        S(x, z, x + 8, z + 11, 0.8f, RGB(28,30,40)); solid(x, z, x + 8, z + 11, 6); K(x, z, x + 8, z + 11, 6, 6.6f, RGB(28,30,40));
+        K(f - (s ? -0.3f : 0.3f) - 0.05f, z, f - (s ? -0.3f : 0.3f) + 0.05f, z + 11, 0.8f, 6, RGB(25,120,175));
+        model(0, 0, 0);
+        for (int k = 0; k < 9; k++) { float w = z + 0.8f + k * 1.15f; blob(f, 1, w, 0.15f, 0.3f, RGB(150,130,110)); T(f,1,w, f,2 + k % 4 * 0.6f,w + 0.3f, 0.07f, RGB(45,165,95));
+            float y = 2.2f + k * 17 % 33 * 0.1f; blob(f, y, w, 0.12f, 0.22f, hue[(k + t) % 3]); T(f,y,w - 0.2f, f,y,w - 0.5f, 0.06f, hue[(k + t) % 3]); } }
+    for (int i = 0; i < 2; i++) { int z = i ? 92 : 68; S(66, z, 78, z + 4, 0.6f, RGB(60,70,90)); model(0, 0, 0);
+        for (int k = 0; k < 14; k++) { float x = 66.5f + k * 0.8f; blob(x, 0.8f, z + 2, 0.6f, 0.4f, RGB(95,100,110)); T(x,1,z + 2, x + sinf(k) * 0.6f,2 + k % 3 * 0.5f,z + 2, 0.12f, hue[k % 5]); } }
+    model(0, 0, 0); blob(72,7,76, 1.6f, 0.9f, RGB(90,125,155)); blob(76,7,76, 2.6f, 1.3f, RGB(100,135,165)); T(70.5f,7,76, 69,8.6f,76, 0.2f, RGB(80,110,140)); T(76,8,76, 75,9.4f,76, 0.3f, RGB(80,110,140));
+    addChest(72, 0, 84); addChest(56, 0, 44); addChest(88, 0, 100);
+}
+static void pinball(void) {
+    grid(RGB(130,60,170), 0); room(RGB(45,25,75), RGB(30,18,55), 0, 0.45f);
+    for (int i = 0; i < 7; i++) { float x = i == 6 ? 72 : 52 + i % 3 * 20, z = i == 6 ? 72 : 62 + i / 3 * 24; unsigned c = hue[i % 5];
+        solid(x - 2, z - 2, x + 2, z + 2, 2); model(0, 0, 0); T(x,0,z, x,0.5f,z, 2.6f, RGB(220,225,235)); T(x,0.5f,z, x,2,z, 1.6f, RGB(240,240,245)); T(x,2,z, x,2.6f,z, 2.4f, c); O(x,2.8f,z, 0.8f, RGB(255,250,200)); glowPool(x, z, 6, (c & 0xFFFFFF) | 0x60000000); }
+    for (int s = -1; s <= 1; s += 2) { model(0, 0, 0);
+        for (int k = 0; k < 12; k++) { T(72 + s * (3 + k),0.6f,95 - k * 0.45f, 72 + s * (4 + k),0.6f,94.55f - k * 0.45f, 0.9f - k * 0.04f, RGB(240,70,90)); T(72 + s * 30,3,45 + k * 4, 72 + s * 30,3,49 + k * 4, 0.25f, RGB(120,230,255)); T(72 + s * 30,0,45 + k * 4, 72 + s * 30,3,45 + k * 4, 0.12f, RGB(180,185,200)); } }
+    for (int k = 0; k < 60; k++) { float a = k * PI / 30; K(72 + cosf(a) * 14, 72 + sinf(a) * 14, 72.6f + cosf(a) * 14, 72.6f + sinf(a) * 14, 0.02f, 0.06f, hue[k % 5]); }
+    for (int k = 0; k < 24; k++) K(44 + k * 2.4f, 103.7f, 45.6f + k * 2.4f, 104, 4, 5.6f, k & 1 ? RGB(255,210,60) : RGB(255,60,150));
+    model(0, 0, 0); O(84,1.2f,80, 1.2f, RGB(215,222,235));
+    addChest(72, 0, 100); addChest(44, 0, 44); addChest(99, 0, 99);
+}
+static void rollerRink(void) {
+    for (int i = 0; i < 9; i++) light(52 + i % 3 * 20, 52 + i / 3 * 20, 17, hue[i % 5]);
+    room(RGB(175,135,95), RGB(75,45,110), 1, 0.55f);
+    for (int k = 0; k < 96; k++) { float a = k * PI / 48; for (int r = 0; r < 2; r++) { float q = r ? 14 : 24; K(71.8f + cosf(a) * q, 71.8f + sinf(a) * q, 72.3f + cosf(a) * q, 72.3f + sinf(a) * q, 0.01f, 0.04f, r ? RGB(60,220,255) : RGB(255,60,160)); } }
+    model(0, 0, 0); O(72,7,72, 1.4f, RGB(205,212,230)); T(72,8,72, 72,10,72, 0.05f, RGB(30,30,30));
+    for (int k = 0; k < 40; k++) { float a = k * 2.4f; O(72 + cosf(a) * 1.42f, 6 + k % 6 * 0.4f, 72 + sinf(a) * 1.42f, 0.12f, RGB(255,255,255)); float q = 4 + k % 9 * 2.6f; K(72 + cosf(a) * q, 72 + sinf(a) * q, 72.4f + cosf(a) * q, 72.4f + sinf(a) * q, 0.03f, 0.05f, RGB(255,245,215)); }
+    for (int z = 46; z < 98; z += 2) { S(40, z, 42, z + 2, 2.4f, z & 2 ? RGB(45,150,170) : RGB(220,80,120)); K(42, z + 0.8f, 42.1f, z + 1.2f, 1.4f, 1.6f, RGB(230,230,235)); }
+    S(96, 56, 99, 88, 1.2f, RGB(120,60,45)); K(95.7f, 56, 99, 88, 1.2f, 1.35f, RGB(225,190,130)); K(103.8f, 60, 104, 84, 4, 6, RGB(255,200,70));
+    addChest(72, 0, 72); addChest(46, 0, 100); addChest(100, 0, 44);
+}
+static void toyStore(void) {
+    grid(RGB(185,170,145), 0); room(RGB(215,185,140), RGB(120,180,215), 1, 0.5f);
+    for (int s = 0; s < 2; s++) for (int r = 0; r < 3; r++) { int x = s ? 80 : 48, z = 62 + r * 12;
+        S(x, z, x + 16, z + 2, 0.4f, RGB(235,235,230)); solid(x, z, x + 16, z + 2, 3); K(x, z + 0.9f, x + 16, z + 1.1f, 0.4f, 3, RGB(235,235,230));
+        for (int y = 0; y < 3; y++) { float h = 0.5f + y * 0.95f; K(x, z, x + 16, z + 2, h - 0.12f, h, RGB(200,60,70));
+            for (int k = 0; k < 16; k++) { unsigned c = hue[(k + y + r) % 5]; float u = x + 0.5f + k;
+                for (int f = 0; f < 2; f++) { float w = z + 0.45f + f * 1.1f; model(0, 0, 0); if ((k + y) % 3 == 0) O(u, h + 0.32f, w, 0.32f, c); else K(u - 0.35f, w - 0.3f, u + 0.35f, w + 0.3f, h, h + 0.45f + k % 3 * 0.12f, c); } } } }
+    S(66, 92, 78, 98, 0.5f, RGB(90,160,90)); model(0, 0, 0); O(72,2.4f,95, 2.1f, RGB(165,110,70)); O(72,5.2f,95, 1.5f, RGB(175,120,78));
+    for (int s = -1; s <= 1; s += 2) { O(72 + s * 1.2f,6.6f,95, 0.6f, RGB(165,110,70)); O(72 + s * 1.9f,3,94, 0.8f, RGB(175,120,78)); O(72 + s * 1.3f,1.1f,93.5f, 0.9f, RGB(175,120,78)); O(72 + s * 0.5f,5.6f,93.6f, 0.18f, RGB(20,15,10)); }
+    O(72,5,93.6f, 0.55f, RGB(230,200,160));
+    for (int i = 0; i < 12; i++) K(44 + i % 4 * 0.6f, 90 + i / 4 * 1.2f, 45 + i % 4 * 0.6f, 91 + i / 4 * 1.2f, 0, 1 + i % 3 * 0.3f, hue[i % 5]);
+    addChest(72, 0, 70); addChest(44, 0, 44); addChest(99, 0, 99);
+}
+static void musicFest(void) {
+    light(72, 100, 34, RGB(255,60,170)); light(52, 80, 22, RGB(50,180,255)); light(92, 80, 22, RGB(255,170,50)); light(72, 50, 24, RGB(150,130,110));
+    field(RGB(75,105,60), RGB(105,85,60), 0.35f, RGB(150,155,170), 1.2f);
+    S(54, 100, 90, 110, 1.4f, RGB(40,38,50)); K(54, 109, 90, 110, 1.4f, 10, RGB(20,18,30));
+    for (int k = 0; k < 20; k++) K(58 + k * 1.4f, 108.8f, 59 + k * 1.4f, 109, 4, 5 + k * 7 % 11 * 0.3f, hue[k % 5]);
+    for (int s = 0; s < 2; s++) { int x = s ? 90 : 50; S(x, 98, x + 4, 102, 6, RGB(22,22,28)); model(0, 0, 0);
+        for (int k = 0; k < 4; k++) blob(x + 2, 0.9f + k * 1.4f, 97.9f, 1.2f, 0.55f, RGB(90,95,105)); T(x + 2,6,100, x + 2,11,100, 0.2f, RGB(170,175,190)); }
+    model(0, 0, 0); T(52,11,100, 92,11,100, 0.25f, RGB(170,175,190));
+    for (int k = 0; k < 9; k++) { float x = 56 + k * 4; O(x,10.4f,100, 0.45f, hue[k % 5]); T(x,10.4f,100, x + (k - 4),1.5f,103, 0.05f, hue[k % 5]); }
+    for (int i = 0; i < 4; i++) { int x = i & 1 ? 100 : 36, z = i & 2 ? 70 : 40; S(x, z, x + 8, z + 5, 1.1f, RGB(130,90,60));
+        K(x, z, x + 0.3f, z + 0.3f, 0, 3.4f, RGB(220,220,220)); K(x + 7.7f, z, x + 8, z + 0.3f, 0, 3.4f, RGB(220,220,220));
+        for (int k = 0; k < 8; k++) K(x + k, z - 0.5f, x + k + 1, z + 5.5f, 3.4f, 3.7f, k & 1 ? RGB(245,240,230) : hue[i]); shadow(x + 4, z + 3, 6); }
+    addChest(72, 1.4f, 104); addChest(34, 0, 108); addChest(108, 0, 34);
+}
+static void candyLand(void) {
+    field(RGB(255,185,210), RGB(190,240,215), 1, RGB(255,250,245), 1.5f);
+    for (int z = -20; z < 164; z++) { float x = 92 + sinf(z * 0.07f) * 9; model(0, 0, 0); flat(x - 3.4f, z, x + 3.4f, z + 1, 0.03f, RGB(150,90,50)); flat(x - 2.6f, z, x + 2.6f, z + 1, 0.04f, RGB(95,52,28)); }
+    for (int i = 0; i < 10; i++) { float x = i & 1 ? 104 : 40, z = 38 + i / 2 * 17; model(0, 0, 0);
+        for (int k = 0; k < 12; k++) T(x,k * 0.5f,z, x,k * 0.5f + 0.5f,z, 0.5f, k & 1 ? RGB(230,40,60) : RGB(255,250,250));
+        for (int k = 0; k < 6; k++) { float a = k * 0.52f; T(x + 1.2f - cosf(a) * 1.2f,6 + sinf(a) * 1.2f,z, x + 1.2f - cosf(a + 0.52f) * 1.2f,6 + sinf(a + 0.52f) * 1.2f,z, 0.5f, k & 1 ? RGB(230,40,60) : RGB(255,250,250)); }
+        solid(x, z, x + 1, z + 1, 6); shadow(x, z, 2); }
+    for (int i = 0; i < 6; i++) { float x = i & 1 ? 80 : 54, z = 56 + i * 9, r = 2.2f + i % 3 * 0.5f; model(0, 0, 0); blob(x, 0, z, r, r * 1.2f, hue[i % 5]); shadow(x, z, r * 1.6f); solid(x - 1, z - 1, x + 1, z + 1, r);
+        for (int k = 0; k < 18; k++) { float a = k * 2.4f, e = 0.3f + k % 5 * 0.22f; O(x + cosf(a) * cosf(e) * r, sinf(e) * r * 1.2f, z + sinf(a) * cosf(e) * r, 0.14f, RGB(255,255,255)); } }
+    S(64, 100, 80, 110, 6, RGB(190,120,65)); for (int s = 0; s < 8; s++) K(63 + s, 99 + s * 0.7f, 81 - s, 111 - s * 0.7f, 6 + s * 0.6f, 6.6f + s * 0.6f, s & 1 ? RGB(255,245,240) : RGB(235,90,130));
+    K(70, 99.8f, 74, 100, 0, 3.4f, RGB(100,55,30)); for (int k = 0; k < 9; k++) { model(0, 0, 0); O(64.5f + k * 1.9f, 5.8f, 99.7f, 0.45f, hue[k % 5]); }
+    addChest(72, 0, 76); addChest(34, 0, 110); addChest(110, 0, 34);
+}
+static void baggageClaim(void) {
+    grid(RGB(175,185,195), 0); room(RGB(150,152,160), RGB(185,190,200), 0, 0.4f);
+    for (int b = 0; b < 2; b++) { int x = b ? 82 : 52; S(x, 62, x + 10, 92, 0.8f, RGB(175,180,192)); K(x + 0.6f, 62.6f, x + 9.4f, 91.4f, 0.8f, 0.86f, RGB(35,36,42)); S(x + 3, 68, x + 7, 86, 1.8f, RGB(150,156,170));
+        for (int z = 63; z < 92; z++) K(x + 0.6f, z, x + 9.4f, z + 0.08f, 0.86f, 0.88f, RGB(75,78,88));
+        for (int k = 0; k < 14; k++) { float u = k < 7 ? x + 1.6f : x + 8.4f, w = 65 + k % 7 * 4; unsigned c = hue[(k + b) % 5];
+            K(u - 0.7f, w - 0.9f, u + 0.7f, w + 0.9f, 0.88f, 1.4f + k % 3 * 0.25f, c); K(u - 0.72f, w - 0.3f, u + 0.72f, w - 0.1f, 0.9f, 1.42f + k % 3 * 0.25f, shade(c, 0.6f)); K(u - 0.1f, w - 0.35f, u + 0.1f, w + 0.35f, 1.4f + k % 3 * 0.25f, 1.6f + k % 3 * 0.25f, RGB(30,30,35)); }
+        K(x + 2, 76.8f, x + 8, 77.2f, 5, 6.8f, RGB(25,40,80)); for (int k = 0; k < 5; k++) K(x + 2.6f + k, 76.7f, x + 3.2f + k, 77.3f, 5.6f, 6.2f, RGB(255,205,50)); }
+    for (int z = 48; z < 100; z += 16) for (int x = 44; x < 104; x += 56) { S(x, z, x + 1, z + 1, 10, RGB(215,218,225)); }
+    for (int k = 0; k < 4; k++) { float x = 62 + k * 6; model(0, 0, 0); T(x,0.3f,48, x + 2,0.3f,48, 0.08f, RGB(190,195,205)); T(x,0.3f,48, x,1.2f,47.4f, 0.06f, RGB(190,195,205)); K(x + 0.3f, 47.6f, x + 1.7f, 48.4f, 0.4f, 1, hue[k]); }
+    addChest(72, 0, 77); addChest(44, 0, 100); addChest(99, 0, 44);
+}
+static void laundromat(void) {
+    grid(RGB(170,190,190), 0); room(RGB(185,215,205), RGB(215,205,180), 0, 0.4f);
+    for (int r = 0; r < 4; r++) for (int i = 0; i < 9; i++) { int x = r < 2 ? (r ? 101 : 40) : 52 + i * 3 + (i > 4 ? 14 : 0), z = r < 2 ? 56 + i * 4 : (r == 2 ? 72 : 101);
+        float fx = r == 0 ? 43.05f : r == 1 ? 100.95f : x + 1.5f, fz = r < 2 ? z + 1.5f : z - 0.05f, dx = r < 2, dz = !dx;
+        S(x, z, x + 3, z + 3, 2.2f, RGB(232,235,240));
+        for (int k = 0; k < 16; k++) { float a = k * PI / 8, b = a + PI / 8; model(0, 0, 0);
+            T(fx + dz * cosf(a) * 0.85f,1.1f + sinf(a) * 0.85f,fz + dx * cosf(a) * 0.85f, fx + dz * cosf(b) * 0.85f,1.1f + sinf(b) * 0.85f,fz + dx * cosf(b) * 0.85f, 0.12f, RGB(130,140,155)); }
+        blob(fx, 1.1f, fz, dx ? 0.08f : 0.72f, 0.72f, i % 3 ? RGB(60,110,165) : hue[r]);
+        K(fx - 0.05f - dz * 1.2f, fz - 0.05f - dx * 1.2f, fx + 0.05f + dz * 1.2f, fz + 0.05f + dx * 1.2f, 2, 2.15f, RGB(70,190,185)); }
+    for (int i = 0; i < 3; i++) { int x = 54 + i * 14; S(x, 86, x + 8, 89, 1, RGB(200,165,110));
+        for (int k = 0; k < 5; k++) K(x + 0.6f + k * 1.5f, 86.8f, x + 1.7f + k * 1.5f, 88.2f, 1, 1.25f + k % 2 * 0.25f, hue[(i + k) % 5]); }
+    for (int k = 0; k < 14; k++) K(46 + k * 3.8f, 103.7f, 47.4f + k * 3.8f, 104, 4, 6, hue[k % 5]);
+    addChest(72, 0, 80); addChest(46, 0, 46); addChest(98, 0, 98);
+}
+static void trexMap(void) {
+    light(72, 90, 40, RGB(255,180,100)); field(RGB(85,125,60), RGB(125,110,75), 0.75f, RGB(120,115,100), 2.5f);
+    for (int i = 0; i < 12; i++) { float x = i & 1 ? 98 : 46, z = 44 + i / 2 * 11, h = 4 + i * 5 % 7; solid(x - 1, z - 1, x + 1, z + 1, h); model(0, 0, 0); T(x,0,z, x,h,z, 1.1f, RGB(185,170,135)); K(x - 1.5f, z - 1.5f, x + 1.5f, z + 1.5f, h, h + 0.5f, RGB(165,150,120)); K(x - 1.5f, z - 1.5f, x + 1.5f, z + 1.5f, 0, 0.5f, RGB(165,150,120)); shadow(x, z, 3.5f);
+        for (int k = 0; k < 16; k++) { float a = k * 0.8f; model(0, 0, 0); blob(x + cosf(a) * 1.2f, k * h / 16, z + sinf(a) * 1.2f, 0.4f, 0.22f, RGB(55,135,55)); } }
+    unsigned bone = RGB(232,222,192); S(66, 90, 82, 96, 0.8f, RGB(130,120,100)); model(0, 0, 0);    /* skeleton on a plinth */
+    for (int k = 0; k < 20; k++) { float x = 66.5f + k * 0.8f, y = 5 + sinf(k * 0.17f) * 1.5f; O(x,y,93, 0.38f, bone); if (k > 6 && k < 15) for (int s = -1; s <= 1; s += 2) { T(x,y,93, x,y - 1.2f,93 + s * 1.5f, 0.12f, bone); T(x,y - 1.2f,93 + s * 1.5f, x,y - 2.6f,93 + s * 0.8f, 0.09f, bone); } }
+    for (int s = -1; s <= 1; s += 2) { T(72,5,93 + s * 0.8f, 73.5f,3,93 + s * 1.6f, 0.35f, bone); T(73.5f,3,93 + s * 1.6f, 72.5f,0.8f,93 + s * 1.6f, 0.28f, bone); }
+    blob(82.5f,6,93, 1.8f, 1.1f, bone); T(82,5,93, 85,4.6f,93, 0.4f, bone); O(83,6.4f,91.95f, 0.3f, RGB(30,20,15)); for (int k = 0; k < 7; k++) T(82 + k * 0.5f,5.3f,92.3f, 82 + k * 0.5f,4.8f,92.3f, 0.07f, bone);
+    for (int i = 0; i < 40; i++) { float x = 34 + i * 37 % 76, z = 34 + i * 53 % 76; if (fabsf(x - 72) < 12) continue; model(0, 0, 0); for (int k = 0; k < 5; k++) T(x,0,z, x + cosf(k * 1.26f) * 1.1f,0.9f,z + sinf(k * 1.26f) * 1.1f, 0.09f, RGB(50,150,65)); }
+    addChest(72, 0, 84); addChest(34, 0, 110); addChest(110, 0, 34);
+}
+static void escalatorMap(void) {                                  /* lanes must match the belt code */
+    grid(RGB(180,175,165), 0); room(RGB(175,165,150), RGB(200,195,185), 0, 0.4f);
+    for (int l = 0; l < 2; l++) { int x = l ? 76 : 60;
+        for (int i = 0; i < 22; i++) { float h = 0.3f * (i + 1); K(x, 40 + i, x + 8, 41 + i, 0, h, RGB(105,108,120)); solid(x, 40 + i, x + 8, 41 + i, h); K(x, 40.9f + i, x + 8, 41 + i, h, h + 0.02f, RGB(245,200,50));
+            for (int e = 0; e <= 8; e += 8) { K(x + e - 0.1f, 40 + i, x + e + 0.1f, 41 + i, h, h + 0.9f, RGB(150,200,215)); model(0, 0, 0); T(x + e,h + 1,40 + i, x + e,h + 1.3f,41 + i, 0.14f, RGB(30,30,34)); } } }
+    S(40, 62, 104, 104, 6.6f, RGB(190,180,165));
+    for (int x = 40; x < 104; x += 8) { K(x + 1, 61.9f, x + 7, 62, 1, 4.4f, x >= 56 && x < 88 ? RGB(150,140,128) : RGB(255,215,140)); K(x + 1, 103.8f, x + 7, 104, 7, 9, hue[x / 8 % 5]); }
+    for (int i = 0; i < 4; i++) { float x = i & 1 ? 52 : 92, z = i & 2 ? 54 : 46; S(x - 1, z - 1, x + 1, z + 1, 0.8f, RGB(90,70,55)); model(0, 0, 0); blob(x, 2, z, 1.2f, 1.5f, RGB(60,140,70)); }
+    addChest(72, 0, 58); addChest(46, 6.6f, 98); addChest(98, 6.6f, 98);
+}
+static void balloonMap(void) {
+    field(RGB(125,205,100), RGB(150,220,110), 1, RGB(245,240,230), 1);
+    for (int i = 0; i < 16; i++) { float a = i * PI / 8, x = 72 + cosf(a) * 30, z = 72 + sinf(a) * 30; model(0, 0, 0); shadow(x, z, 2); K(x - 0.4f, z - 0.4f, x + 0.4f, z + 0.4f, 0, 0.7f, RGB(150,110,70));
+        for (int k = 0; k < 5; k++) { float bx = x + cosf(k * 1.26f), bz = z + sinf(k * 1.26f), y = 4 + k % 3; model(0, 0, 0); T(x,0.7f,z, bx,y - 1,bz, 0.02f, RGB(255,255,255)); blob(bx, y, bz, 0.8f, 1, hue[(i + k) % 5]); } }
+    for (int i = 0; i < 3; i++) { float x = 40 + i * 32, z = 126, y = 20 + i % 2 * 7; model(0, 0, 0); blob(x, y, z, 7, 8.5f, hue[i]); K(x - 1.2f, z - 1.2f, x + 1.2f, z + 1.2f, y - 13, y - 11, RGB(160,115,70)); T(x - 1,y - 11,z, x - 4,y - 6,z, 0.1f, RGB(90,70,50)); T(x + 1,y - 11,z, x + 4,y - 6,z, 0.1f, RGB(90,70,50)); }
+    S(66, 70, 78, 82, 0.5f, RGB(240,235,225)); for (int k = 0; k < 12; k++) K(66 + k, 70, 67 + k, 82, 4.5f + (k < 6 ? k : 11 - k) * 0.5f, 4.9f + (k < 6 ? k : 11 - k) * 0.5f, k & 1 ? RGB(245,245,245) : RGB(230,70,90));
+    for (int s = 0; s < 4; s++) { float x = s & 1 ? 77.6f : 66, z = s & 2 ? 81.6f : 70; K(x, z, x + 0.4f, z + 0.4f, 0, 4.6f, RGB(230,70,90)); }
+    addChest(72, 0.5f, 76); addChest(34, 0, 110); addChest(110, 0, 34);
+}
+static void playAsZombie(void) {
+    for (int i = 0; i < 6; i++) light(i & 1 ? 92 : 52, 46 + i / 2 * 26, 15, RGB(255,140,50));
+    field(RGB(70,68,75), RGB(58,55,60), 0.4f, RGB(75,65,70), 3);
+    for (int i = 0; i < 6; i++) { int x = i & 1 ? 96 : 36, z = 36 + i / 2 * 26; float h = 9 + i * 5 % 6; S(x, z, x + 12, z + 18, h, shade(RGB(105,85,85), 0.8f + i % 3 * 0.15f));
+        float f = i & 1 ? x - 0.05f : x + 12.05f;
+        for (int y = 2; y < h - 2; y += 3) for (int k = 2; k < 16; k += 4) K(f - 0.03f, z + k, f + 0.03f, z + k + 2, y, y + 1.8f, (i + y + k) % 7 ? RGB(18,16,24) : RGB(255,180,80));
+        for (int k = 0; k < 6; k++) K(x + k * 2, z, x + k * 2 + 1.5f, z + 18, h, h + k * 7 % 5 * 0.5f, RGB(80,65,68));
+        float u = i & 1 ? 92 : 52; model(0, 0, 0); T(u,0,z + 10, u,1.2f,z + 10, 0.7f, RGB(90,60,45)); for (int k = 0; k < 4; k++) T(u - 0.3f + k * 0.2f,1.2f,z + 10, u + sinf(k) * 0.3f,2.4f + k % 2 * 0.5f,z + 10, 0.02f + 0.2f, k & 1 ? RGB(255,200,60) : RGB(255,110,30)); glowPool(u, z + 10, 6, RGBA(255,120,30,100)); }
+    for (int i = 0; i < 3; i++) { float x = 60 + i * 12, z = 64 + i * 13; S(x, z, x + 5, z + 2, 1, RGB(120,55,45)); K(x + 1, z, x + 3.5f, z + 2, 1, 1.9f, RGB(90,45,40)); model(0, 0, 0);
+        for (int k = 0; k < 4; k++) T(x + 0.8f + (k & 1) * 3.4f,0.45f,z - 0.1f + (k / 2) * 2.2f, x + 1 + (k & 1) * 3.4f,0.45f,z - 0.1f + (k / 2) * 2.2f, 0.45f, RGB(20,20,22)); shadow(x + 2.5f, z + 1, 4); }
+    addChest(72, 0, 72); addChest(52, 0, 110); addChest(92, 0, 34);
+}
+static void lavaChairs(void) {
+    for (int i = 0; i < 9; i++) light(46 + i % 3 * 26, 46 + i / 3 * 26, 18, RGB(255,90,20));
+    field(RGB(75,42,35), RGB(55,32,30), 0.55f, RGB(50,30,28), 3);
+    for (int c = 0; c < 9; c++) { float x = 40 + c * 8; for (int z = -20; z < 164; z += 2) { float u = x + sinf(z * 0.13f + c) * 2.5f, v = x + sinf((z + 2) * 0.13f + c) * 2.5f; if (c == 4) continue;
+            float a[3] = {u - 0.7f, 0.03f, z}, b[3] = {u + 0.7f, 0.03f, z}, d[3] = {v + 0.7f, 0.03f, z + 2}, e[3] = {v - 0.7f, 0.03f, z + 2}; model(0, 0, 0); quad(a, b, d, e, z % 6 ? RGB(255,120,20) : RGB(255,200,50)); } }
+    for (int i = 0; i < 12; i++) { float x = 46 + i % 4 * 17, z = 62 + i / 4 * 17; solid(x - 1, z - 1, x + 1, z + 1, 0.9f); model(0, 0, 0); shadow(x, z, 2.5f);
+        for (int k = 0; k < 5; k++) { float a = k * 1.2566f; T(x,0.3f,z, x + cosf(a) * 1.3f,0.25f,z + sinf(a) * 1.3f, 0.12f, RGB(60,62,70)); O(x + cosf(a) * 1.35f,0.18f,z + sinf(a) * 1.35f, 0.18f, RGB(25,25,28)); }
+        T(x,0.3f,z, x,0.9f,z, 0.16f, RGB(170,175,185)); blob(x, 1, z, 0.95f, 0.18f, hue[i % 5]); T(x,1,z + 0.8f, x,2,z + 1, 0.12f, RGB(60,62,70)); blob(x, 2.3f, z + 1, 0.85f, 0.8f, hue[i % 5]);
+        for (int s = -1; s <= 1; s += 2) T(x + s * 0.95f,1.5f,z - 0.4f, x + s * 0.95f,1.5f,z + 0.7f, 0.1f, RGB(40,42,48)); }
+    for (int i = 0; i < 30; i++) { float x = 32 + i * 37 % 80, z = 32 + (i < 15 ? i % 3 : 78 + i % 3); model(0, 0, 0); blob(x, 0, z, 1.5f + i % 3, 1 + i % 4, RGB(60,40,38)); }
+    addChest(72, 0, 88); addChest(34, 0, 110); addChest(110, 0, 34);
+}
+#undef K
+#undef S
+#undef O
+#undef T
 static void load(int m, GLuint vbo) {
-    map = mapId = m; memset(height, 0, sizeof(height)); memset(roofH, 0, sizeof(roofH)); probe = 0;
-    buf = sbuf; cap = 420000; nv = shadN = spillN = chestN = liftN = carN = planeN = 0; memset(isBike, 0, sizeof(isBike));
-    minX = 0.5f; clubX = clubZ = -1000; srand(7);
+    map = mapId = m; memset(height, 0, sizeof(height)); memset(wallC, 0, sizeof(wallC)); memset(roofH, 0, sizeof(roofH)); probe = 0;
+    buf = sbuf; cap = 900000; nv = shadN = spillN = chestN = liftN = carN = planeN = 0; memset(isBike, 0, sizeof(isBike));
+    minX = 0.5f; lampN = 0; clubX = clubZ = -1000; srand(7);
     startX = 52; startZ = 52;   /* Miami only */
     if (m == 0) { minX = -13.5f; city(); }
     else if (m == 1) trampolinePark();
@@ -1101,6 +1249,7 @@ static void load(int m, GLuint vbo) {
     else if (m == 15) balloonMap();
     else if (m == 16) playAsZombie();
     else if (m == 17) lavaChairs(); else neonalley();
+    if (m == 8) car(70, 54, RGB(235,45,60));
     if (m) { startX = 72; startZ = 52; while (startZ < 120 && height[(int)startX][(int)startZ] > 0.5f) startZ++; }
     static const float bikes[8][2] = {{47,55},{66,52},{40,100},{44,76},{77,10},{60,44},{0,0},{0,0}};
     if (m < 6 && m != 4) { addBike(bikes[m][0], bikes[m][1]); addBike(bikes[m][0] + (m == 4 ? -12 : 2), bikes[m][1]); }
@@ -1709,14 +1858,29 @@ int main(void) {
             pitch = fminf(1.2f, fmaxf(-1.2f, pitch - ry * fabsf(ry) * (aim ? 1.0f : 2.2f) * dt));
             float sp = (pad.buttons & SCE_CTRL_CIRCLE) && !aim ? 11 : (aim ? 2.5f : 5);
             float fx = sinf(yaw), fz = cosf(yaw);
-            if (ride <= 0 && drive < 0 && !fly && !riding && !chair) walk(&px, &pz, py, (-fx * ly - fz * lx) * sp * dt, (-fz * ly + fx * lx) * sp * dt);
+            if (ride <= 0 && drive < 0 && !fly && !riding && !chair) {
+                float mx = (-fx * ly - fz * lx) * sp, mz = (-fz * ly + fx * lx) * sp;
+                static float gvx, gvz;
+                if (map == 7) {                                  /* roller skates: build speed, then glide */
+                    float k = fminf(1, (fabsf(lx) + fabsf(ly) > 0 ? 1.8f : 0.5f) * dt), ox0 = px, oz0 = pz;
+                    gvx += (mx * 1.35f - gvx) * k; gvz += (mz * 1.35f - gvz) * k;
+                    walk(&px, &pz, py, gvx * dt, gvz * dt);
+                    if (px == ox0) gvx *= -0.3f;                 /* bump off walls */
+                    if (pz == oz0) gvz *= -0.3f;
+                } else { gvx = gvz = 0; walk(&px, &pz, py, mx * dt, mz * dt); }
+                if (map == 14 && pz >= 40 && pz < 62 && py <= under(px, pz) + 0.05f) {
+                    if (px > 60 && px < 68) walk(&px, &pz, py, 0, 1.8f * dt);
+                    if (px > 76 && px < 84) walk(&px, &pz, py, 0, -1.8f * dt);
+                }
+            }
             bob += (fabsf(lx) + fabsf(ly)) * sp * dt * 1.6f;
             probe = py;
             if (ride <= 0 && !fly && !riding && !chair && (hit & SCE_CTRL_CROSS) && py <= under(px, pz) + 0.01f) vy = map == 2 ? 5.0f : 4.5f;
             vy -= (map == 2 ? 3.2f : 13) * dt; py += vy * dt;
             if (py <= under(px, pz)) {
                 py = under(px, pz); vy = 0;
-                if (map == 1 && fabsf(py - 0.35f) < 0.01f) vy = (pad.buttons & SCE_CTRL_CROSS) ? 9.5f : 4;   /* trampoline */
+                if (map == 1 && fabsf(py - 0.35f) < 0.01f)          /* blue mats bounce, orange mats launch */
+                    vy = (((int)(px - 52) / 8 + (int)(pz - 58) / 8) & 1 ? 7.5f : 5) + ((pad.buttons & SCE_CTRL_CROSS) ? 4 : 0);
             }
             banner -= dt;
             if (strikes > 0 && (strikeT -= dt) <= 0) {          /* airstrike walks forward */
@@ -2109,7 +2273,7 @@ int main(void) {
         else if (fly == 2) gluLookAt(px - sinf(yaw) * 30, py + 11, pz - cosf(yaw) * 30, px, py + 2, pz, 0, 1, 0);
         else if ((riding && gear != 3) || chair) gluLookAt(px - sinf(yaw) * 6, py + 3.2f, pz - cosf(yaw) * 6, px + sinf(yaw) * 3, py + 0.8f, pz + cosf(yaw) * 3, 0, 1, 0);
         else if (fly) gluLookAt(px - sinf(yaw) * 11, py + 5.5f, pz - cosf(yaw) * 11, px, py + 1.2f, pz, 0, 1, 0);
-        else if (drive >= 0 && !fpv) gluLookAt(px - sinf(yaw) * 7, 3.6f, pz - cosf(yaw) * 7, px + sinf(yaw) * 3, 1, pz + cosf(yaw) * 3, 0, 1, 0);
+        else if (drive >= 0 && !fpv) gluLookAt(px - sinf(yaw) * (map == 8 ? 3 : 7), map == 8 ? 1.5f : 3.6f, pz - cosf(yaw) * (map == 8 ? 3 : 7), px + sinf(yaw) * 3, 1, pz + cosf(yaw) * 3, 0, 1, 0);
         else gluLookAt(px, ey, pz, px + lookX, ey + lookY, pz + lookZ, 0, 1, 0);
 
         nv = 0;
@@ -2231,6 +2395,12 @@ int main(void) {
                 add(x, y, z, RGBA(150,190,255,0)); add(x + 0.012f, y, z, RGBA(150,190,255,0)); add(x, y + 0.6f, z, RGBA(150,190,255,110));
             }
         }
+        if (map == 14)
+            for (int l = 0; l < 2; l++)
+                for (int k = 0; k < 11; k++) {
+                    float z = 40 + fmodf(k * 2 + (l ? 22 - fmodf(clockT * 1.8f, 22) : clockT * 1.8f), 22), y = 0.3f * ((int)(z - 40) + 1) + 0.03f;
+                    flat(l ? 76.2f : 60.2f, z, l ? 83.8f : 67.8f, z + 0.12f, y, RGBA(255,200,40,200));
+                }
         particles(paused ? 0 : dt, yaw);
         int fxN = nv - fxAt;
 
