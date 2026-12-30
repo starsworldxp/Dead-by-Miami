@@ -362,6 +362,16 @@ static void villa(int x, int z) {
 }
 static struct { float x, z, yaw, v; unsigned paint; } cars[16];
 static int carN;
+static int mapId;
+static float snowY(float x, float z) {
+    float k = fminf(1, fmaxf(0, (z - 20) / 110)), y = 36 * k * k * (3 - 2 * k);
+    static const float ramp[5][2] = {{40,50},{60,78},{85,60},{52,104},{95,95}};      /* kickers */
+    for (int i = 0; i < 5; i++) {
+        float u = (ramp[i][1] - z) / 6;
+        if (u > 0 && u < 1 && fabsf(x - ramp[i][0]) < 3) y += 2.2f * u;
+    }
+    return y;
+}
 static float floorAt(float x, float z);
 static void car(int x, int z, unsigned paint) {
     if (carN < 16) { cars[carN].x = x + 1; cars[carN].z = z + 2; cars[carN].yaw = 0; cars[carN].v = 0; cars[carN++].paint = paint; }
@@ -744,6 +754,7 @@ static void climb(int x, int z, int h, unsigned c) {                /* building 
 /* rounded section along X: fuselage and engine pods */
 static void barrel(float x0, float x1, float y0, float y1, float z, float r0, float r1, unsigned c, int stripe) {
     for (int i = 0; i < 14; i++) {
+        if (stripe == 2 && i >= 6 && i <= 8) continue;
         float a = i * PI / 7, b = a + PI / 7;
         float p[4][3] = {{x0, y0 + sinf(a)*r0, z + cosf(a)*r0}, {x1, y1 + sinf(a)*r1, z + cosf(a)*r1},
                          {x1, y1 + sinf(b)*r1, z + cosf(b)*r1}, {x0, y0 + sinf(b)*r0, z + cosf(b)*r0}};
@@ -756,30 +767,56 @@ static void wing(float x, float y, float z, float chord, float sweep, float span
     float d[3] = {x - sweep + tip, y + rise, z + span}, e[3] = {x - sweep, y + rise, z + span};
     quad(a, b, d, e, c);
 }
-static void jet(int x, int z) {                                     /* parked airliner, nose to +x */
-    int start = nv;
-    for (int i = x; i < x + 26; i++)
-        for (int j = z - 2; j < z + 2; j++) height[i][j] = 5;
-    model(0, 0, 0);
-    unsigned white = RGB(238,240,246), grey = RGB(175,182,198), dark = RGB(35,45,70);
-    barrel(x, x + 7, 4.0f, 3.2f, z, 0.25f, 1.9f, white, 0);                 /* tail cone */
-    barrel(x + 7, x + 21, 3.2f, 3.2f, z, 1.9f, 1.9f, white, 1);             /* cabin */
-    barrel(x + 21, x + 24, 3.2f, 3.1f, z, 1.9f, 1.3f, white, 1);
-    barrel(x + 24, x + 26, 3.1f, 2.9f, z, 1.3f, 0.15f, grey, 0);            /* nose */
+static struct { float x, z, h, y, v, hx, hz; } plane[4];
+static int planeN;
+static void stampPlane(int i, int on) {          /* cabin floor, walls and airstairs */
+    float sh = sinf(plane[i].h), ch = cosf(plane[i].h);
+    for (int a = (int)plane[i].x - 15; a <= plane[i].x + 15; a++)
+        for (int b = (int)plane[i].z - 15; b <= plane[i].z + 15; b++) {
+            if (a < 1 || b < 1 || a > G - 2 || b > G - 2) continue;
+            float dx = a + 0.5f - plane[i].x, dz = b + 0.5f - plane[i].z;
+            float u = dx * sh + dz * ch, v = -dx * ch + dz * sh, h = 0;
+            if (u > -12 && u < 13 && fabsf(v) < 2) h = (u > -6 && u < 8 && fabsf(v) < 1) ? 2 : 5;
+            if (u > 5 && u < 7 && v < -1 && v > -6) h = v > -2 ? 2 : 0.5f * floorf(v + 7);
+            if (h > 0) height[a][b] = on ? h : 0;
+        }
+}
+static void planeModel(int i) {                 /* drawn every frame: nose along local +X */
+    model(plane[i].x, plane[i].z, plane[i].h - PI / 2); oy = plane[i].y;
+    unsigned white = RGB(238,240,246), grey = RGB(175,182,198), dark = RGB(35,45,70), blue = RGB(30,90,190);
+    barrel(-13, -6, 4.0f, 3.2f, 0, 0.25f, 1.9f, white, 0);
+    barrel(-6, 5, 3.2f, 3.2f, 0, 1.9f, 1.9f, white, 1);
+    barrel(5, 7, 3.2f, 3.2f, 0, 1.9f, 1.9f, white, 2);      /* doorway */
+    barrel(7, 11, 3.2f, 3.1f, 0, 1.9f, 1.3f, white, 1);
+    barrel(11, 13, 3.1f, 2.9f, 0, 1.3f, 0.15f, grey, 0);
     for (int s = -1; s <= 1; s += 2) {
-        for (int i = 8; i < 21; i++) box(x + i, 3.65f, z + s * 1.85f, 0.18f, 0.22f, 0.03f, dark);
-        box(x + 23.3f, 3.8f, z + s * 1.25f, 0.55f, 0.22f, 0.12f, dark);     /* cockpit */
-        wing(x + 11, 2.5f, z + s * 1.6f, 5.5f, 5, s * 11, 1.8f, 0.9f, grey);
-        wing(x + 1, 3.9f, z + s * 0.5f, 3, 2.5f, s * 5, 1, 0.3f, grey);
-        barrel(x + 11, x + 14.5f, 1.6f, 1.6f, z + s * 5, 0.7f, 0.85f, RGB(60,80,130), 0);
-        barrel(x + 14.5f, x + 14.6f, 1.6f, 1.6f, z + s * 5, 0.85f, 0.2f, RGB(25,25,35), 0);
-        box(x + 13, 0.8f, z + s * 1.2f, 0.12f, 0.8f, 0.12f, grey);          /* gear */
-        box(x + 13, 0.35f, z + s * 1.2f, 0.35f, 0.35f, 0.2f, dark);
+        for (int k = -5; k < 5; k++) box(k, 3.65f, s * 1.85f, 0.18f, 0.22f, 0.03f, RGB(110,190,240));
+        box(10.3f, 3.8f, s * 1.25f, 0.55f, 0.22f, 0.12f, dark);
+        wing(-2, 2.0f, s * 1.6f, 5.5f, 5, s * 11, 1.8f, 0.9f, grey);
+        wing(-12, 3.9f, s * 0.5f, 3, 2.5f, s * 5, 1, 0.3f, grey);
+        barrel(-2, 1.5f, 1.4f, 1.4f, s * 5, 0.7f, 0.85f, RGB(60,80,130), 0);
+        box(0, 0.7f, s * 1.2f, 0.12f, 0.7f, 0.12f, grey); box(0, 0.35f, s * 1.2f, 0.35f, 0.35f, 0.2f, dark);
     }
-    box(x + 22, 0.9f, z, 0.1f, 0.9f, 0.1f, grey); box(x + 22, 0.3f, z, 0.3f, 0.3f, 0.25f, dark);
-    float a[3] = {x + 1, 4.2f, z}, b[3] = {x + 6, 4.6f, z}, c[3] = {x + 1.8f, 9.5f, z}, d[3] = {x, 9.5f, z};
-    quad(a, b, c, d, RGB(30,90,190));                                        /* tail fin */
-    cast(buf, start, nv, shad, &shadN, 90000, 0);
+    box(9, 0.9f, 0, 0.1f, 0.9f, 0.1f, grey); box(9, 0.3f, 0, 0.3f, 0.3f, 0.25f, dark);
+    float a[3] = {-12, 4.2f, 0}, b[3] = {-7, 4.6f, 0}, c[3] = {-11.2f, 9.5f, 0}, d[3] = {-13, 9.5f, 0};
+    quad(a, b, c, d, blue);
+    box(1, 1.95f, 0, 7, 0.05f, 1.55f, RGB(45,60,100));                      /* cabin */
+    for (int k = -5; k < 5; k++)
+        for (int s = -1; s <= 1; s += 2) {
+            box(k, 2.45f, s * 1.25f, 0.28f, 0.1f, 0.25f, blue); box(k - 0.3f, 2.9f, s * 1.25f, 0.07f, 0.45f, 0.25f, blue);
+            box(k - 0.3f, 3.45f, s * 1.25f, 0.08f, 0.1f, 0.18f, white);
+        }
+    for (int s = -1; s <= 1; s += 2) box(0, 4.45f, s * 1.05f, 6, 0.18f, 0.3f, grey);    /* bins */
+    for (int k = -5; k < 8; k += 2) box(k, 4.98f, 0, 0.5f, 0.02f, 0.15f, RGB(255,245,210));
+    box(10.2f, 2.9f, 0, 0.3f, 0.35f, 1, dark);                              /* cockpit panel */
+    for (int k = -3; k <= 3; k++) box(9.88f, 3.0f, k * 0.25f, 0.02f, 0.08f, 0.08f, k & 1 ? RGB(90,255,140) : RGB(255,180,60));
+    for (int k = 0; k < 4; k++) box(6, 1.75f - k * 0.5f, -2.3f - k, 0.9f, 0.08f, 0.55f, grey);   /* airstairs */
+}
+static void jet(int x, int z) {
+    if (planeN >= 4) return;
+    int i = planeN++;
+    plane[i].x = plane[i].hx = x + 13; plane[i].z = plane[i].hz = z; plane[i].h = PI / 2; plane[i].y = plane[i].v = 0;
+    stampPlane(i, 1);
 }
 static void crate(int x, int z) { slab(x, z, x+2, z+2, 1.3f, RGB(150,110,65)); }
 static void desert(void) {
@@ -934,15 +971,71 @@ static void nuketown(void) {    /* two houses facing off across a street */
     crate(88, 58); crate(54, 82);
     addChest(68, 0, 52); addChest(76, 0, 93); addChest(81, 3, 48); addChest(63, 3, 96); addChest(94.5f, 0, 54);
 }
+static void pine(float x, float z, float sc) {
+    float y = (x > 0 && x < 144) ? snowY(x, z) : snowY(x, z) - 0.5f;
+    model(x, z, 0); oy = y;
+    box(0, 0.6f * sc, 0, 0.18f * sc, 0.6f * sc, 0.18f * sc, RGB(100,70,50));
+    for (int k = 0; k < 3; k++) {
+        float r = (1.7f - k * 0.4f) * sc, b = (1 + k * 1.1f) * sc;
+        for (int i = 0; i < 7; i++) {
+            float a = i * 2 * PI / 7, c = a + 2 * PI / 7;
+            local(cosf(a)*r, b, sinf(a)*r, shade(RGB(40,105,85), 0.8f + 0.04f * i)); local(cosf(c)*r, b, sinf(c)*r, RGB(45,115,90));
+            local(0, b + 1.7f * sc, 0, RGB(215,238,245));
+        }
+    }
+}
+static void resort(void) {
+    for (int i = -12; i < 60; i++)
+        for (int j = -6; j < 60; j++) {
+            static const int o[6][2] = {{0,0},{1,0},{1,1},{0,0},{1,1},{0,1}};
+            for (int k = 0; k < 6; k++) {
+                float x = (i + o[k][0]) * 3, z = (j + o[k][1]) * 3, y = snowY(x, z);
+                float l = 0.93f + 0.05f * noise(x, z) - (snowY(x, z + 1) - y) * 0.22f;
+                add(x, y, z, shade(RGB(232,240,255), fminf(1, l)));
+            }
+        }
+    for (int i = 0; i < 260; i++) {                  /* forest either side of the runs */
+        float x = i & 1 ? 2 + rand() % 24 : (i % 4 ? 128 + rand() % 14 : -30 + rand() % 28);
+        float z = 4 + rand() % 134;
+        pine(x, z, 0.8f + (rand() % 7) * 0.1f);
+        if (x > 1 && x < 142) height[(int)x][(int)z] = snowY(x, z) + 3;
+    }
+    for (int i = 0; i < 70; i++) pine(-20 + i * 2.7f, 148 + rand() % 14, 1.6f);
+    model(0, 0, 0);
+    for (int z = 26; z < 128; z += 10)               /* slalom flags */
+        for (int s = -1; s <= 1; s += 2) {
+            float x = 72 + s * 5 + sinf(z * 0.1f) * 12, y = snowY(x, z);
+            box(x, y + 0.8f, z, 0.05f, 0.8f, 0.05f, RGB(40,40,50)); box(x + 0.35f, y + 1.4f, z, 0.3f, 0.2f, 0.02f, s < 0 ? RGB(230,40,60) : RGB(40,110,230));
+        }
+    static const float ramp[5][2] = {{40,50},{60,78},{85,60},{52,104},{95,95}};
+    for (int i = 0; i < 5; i++) { float x = ramp[i][0], z = ramp[i][1] - 6; box(x, snowY(x, z + 0.1f) + 0.05f, z + 0.15f, 3, 0.06f, 0.12f, RGB(255,120,40)); }
+    for (int z = 16; z <= 130; z += 19) {            /* lift towers and cable */
+        float y = snowY(118, z);
+        box(118, y + 3, z, 0.25f, 3, 0.25f, RGB(110,120,140)); box(118, y + 6, z, 1.4f, 0.12f, 0.2f, RGB(220,60,60));
+    }
+    for (int s = -1; s <= 1; s += 2)
+        for (int z = 16; z < 130; z += 3) {
+            float a[3] = {118 + s * 1.2f, snowY(118, z) + 6, z}, b[3] = {118 + s * 1.2f, snowY(118, z + 3) + 6, z + 3};
+            float c[3] = {b[0], b[1] + 0.06f, b[2]}, d[3] = {a[0], a[1] + 0.06f, a[2]};
+            quad(a, b, c, d, RGB(40,40,50));
+        }
+    for (int i = 0; i < 12; i++) {                   /* far peaks */
+        float x = -110 + i * 34, h = 60 + (i * 37 % 40), z = 215;
+        model(0, 0, 0);
+        local(x - 34, 0, z, RGB(105,130,175)); local(x + 34, 0, z, RGB(125,150,195)); local(x, h, z, RGB(175,195,230));
+        local(x - 9, h * 0.73f, z - 0.5f, RGB(235,242,255)); local(x + 9, h * 0.73f, z - 0.5f, RGB(235,242,255)); local(x, h + 0.3f, z - 0.5f, RGB(255,255,255));
+    }
+    house(30, 6, 14, 10, RGB(150,95,60), RGB(235,240,250)); house(92, 6, 14, 10, RGB(140,70,55), RGB(235,240,250));
+}
 static int map;                                   /* 0 Miami 1 desert 2 terminal 3 nuketown */
 static float startX = 52, startZ = 52;
 static int worldN;
 static void load(int m, GLuint vbo) {
-    map = m; memset(height, 0, sizeof(height)); memset(roofH, 0, sizeof(roofH)); probe = 0;
-    buf = sbuf; cap = 420000; nv = shadN = spillN = chestN = liftN = carN = 0;
+    map = mapId = m; memset(height, 0, sizeof(height)); memset(roofH, 0, sizeof(roofH)); probe = 0;
+    buf = sbuf; cap = 420000; nv = shadN = spillN = chestN = liftN = carN = planeN = 0;
     minX = 0.5f; clubX = clubZ = -1000; srand(7);
-    startX = m == 1 ? 72 : 52; startZ = m == 0 ? 52 : (m == 1 ? 50 : (m == 2 ? 53 : 61));
-    if (m == 0) { minX = -13.5f; city(); } else if (m == 1) desert(); else if (m == 2) terminal(); else nuketown();
+    startX = m == 1 || m == 4 ? 72 : 52; startZ = m == 0 ? 52 : (m == 1 ? 50 : (m == 2 ? 53 : (m == 3 ? 61 : 136)));
+    if (m == 0) { minX = -13.5f; city(); } else if (m == 1) desert(); else if (m == 2) terminal(); else if (m == 3) nuketown(); else resort();
     worldN = nv;
     memcpy(sbuf + nv, spill, spillN * sizeof(Vert)); nv += spillN;
     memcpy(sbuf + nv, shad, shadN * sizeof(Vert)); nv += shadN;
@@ -954,10 +1047,11 @@ static void load(int m, GLuint vbo) {
 }
 static void sky(float px, float pz) {
     static const float Y[4] = {-10, 12, 55, 160};
-    static const unsigned SKY[4][4] = {{RGB(255,150,110), RGB(240,90,150), RGB(95,45,135), RGB(30,18,70)},
+    static const unsigned SKY[5][4] = {{RGB(255,150,110), RGB(240,90,150), RGB(95,45,135), RGB(30,18,70)},
         {RGB(240,205,150), RGB(215,195,170), RGB(120,165,210), RGB(70,115,185)},
         {RGB(205,215,230), RGB(170,195,230), RGB(105,145,205), RGB(60,95,165)},
-        {RGB(255,215,170), RGB(185,215,245), RGB(100,165,235), RGB(50,110,200)}};
+        {RGB(255,215,170), RGB(185,215,245), RGB(100,165,235), RGB(50,110,200)},
+        {RGB(220,235,250), RGB(160,200,245), RGB(80,140,225), RGB(35,85,185)}};
     const unsigned *C = SKY[map];
     model(px, pz, 0);
     for (int i = 0; i < 16; i++)
@@ -994,6 +1088,10 @@ static void sky(float px, float pz) {
 
 /* ---------- Collision and pathfinding ---------- */
 static float floorAt(float x, float z) {
+    if (mapId == 4 && x > 1 && z > 1 && x < 143 && z < 143) {
+        float g = snowY(x, z);
+        return height[(int)x][(int)z] > 0 ? height[(int)x][(int)z] : g;
+    }
     if (x < minX || z < 0.5f || x >= 143.5f || z >= 143.5f) return 99;
     if (x < 0) return 0;
     float r = roofH[(int)x][(int)z], h = height[(int)x][(int)z];
@@ -1011,7 +1109,7 @@ static void walk(float *x, float *z, float feet, float dx, float dz) {
 }
 static void pathfind(float px, float pz) {          /* flood that respects steps */
     static int q[G * G];
-    int head = 0, tail = 0, sx = px < 0 ? 0 : px, sz = pz;
+    int head = 0, tail = 0, sx = fminf(G - 1, fmaxf(0, px)), sz = fminf(G - 1, fmaxf(0, pz));
     memset(flow, 0, sizeof(flow));
     flow[sx][sz] = 1; q[tail++] = sx * G + sz;
     while (head < tail) {
@@ -1358,6 +1456,7 @@ int main(void) {
     float shield = 0, gx3 = 0, gy3 = 0, gz3 = 0, vx3 = 0, vy3 = 0, vz3 = 0, fuse = 0;
     float ride = 0; int up = 0, at = -1;
     int fly = 0; float hx = -7, hy = 0, hz = 60, hyaw = 0, rotor = 0, bombT = 0;
+    int pn = 0, gear = 1, riding = 0, chair = 0; float svx = 0, svz = 0, svy = 0, spin = 0;
     int meds = 1, nades = 2, near = -1, lastWave = 1;
     GLuint vbo;
     glGenBuffers(1, &vbo);
@@ -1367,7 +1466,7 @@ int main(void) {
     glFogi(GL_FOG_MODE, GL_EXP2);
     glFogf(GL_FOG_DENSITY, 0.011f);
     glFogfv(GL_FOG_COLOR, fog);
-    static const GLfloat fogs[4][4] = {{0.75f,0.32f,0.55f,1},{0.82f,0.72f,0.56f,1},{0.66f,0.73f,0.85f,1},{0.72f,0.82f,0.92f,1}};
+    static const GLfloat fogs[5][4] = {{0.75f,0.32f,0.55f,1},{0.82f,0.72f,0.56f,1},{0.66f,0.73f,0.85f,1},{0.72f,0.82f,0.92f,1},{0.74f,0.83f,0.95f,1}};
 
     float px = 52, pz = 52, py = 0, vy = 0, yaw = 0, pitch = 0, health, hurt, cool, reload;
     float spawnT, recoil = 0, marker = 0, bob = 0;
@@ -1381,10 +1480,17 @@ int main(void) {
             memset(zed, 0, sizeof(zed));
             px = startX; pz = startZ; drive = -1; health = 100; hurt = cool = reload = 0; spawnT = 3;
             for (int i = 0; i < chestN; i++) chest[i].open = chest[i].pot = 0;
+            for (int i = 0; i < planeN; i++) {
+                stampPlane(i, 0);
+                plane[i].x = plane[i].hx; plane[i].z = plane[i].hz; plane[i].h = PI / 2; plane[i].y = plane[i].v = 0;
+                stampPlane(i, 1);
+            }
+            riding = chair = 0; svx = svz = svy = 0;
+            if (map == 4) { yaw = PI; pitch = 0; }
             fly = 0; hy = 0; hyaw = 0; ride = 0; shield = 0;
             hx = map == 0 ? -7 : (map == 1 ? 50 : (map == 2 ? 65 : -999)); hz = map == 0 ? 60 : (map == 1 ? 94 : 103); meds = 1; nades = 2; fuse = boom = 0; py = 0; lastWave = 1;
             mags[0] = 30; res[0] = 180; mags[1] = 40; res[1] = 240; mags[2] = 100; res[2] = 300; mags[3] = 20; res[3] = 80; mags[4] = 1; res[4] = 6;
-            gun = paused = 0; hitT = 0; wave = 1; left = 8; score = dead = restart = 0;
+            gun = paused = 0; hitT = 0; wave = 1; left = map == 4 ? 0 : 8; score = dead = restart = 0;
             pathfind(px, pz);
         }
         SceUInt64 now = sceKernelGetProcessTimeWide();
@@ -1407,8 +1513,8 @@ int main(void) {
         int alive = 0;
 
         if (menu) {
-            int step = (hit & (SCE_CTRL_RIGHT | SCE_CTRL_DOWN)) ? 1 : (hit & (SCE_CTRL_LEFT | SCE_CTRL_UP)) ? 3 : 0;
-            if (step) { pick = (pick + step) % 4; load(pick, vbo); restart = 1; play(S_CLICK); }
+            int step = (hit & (SCE_CTRL_RIGHT | SCE_CTRL_DOWN)) ? 1 : (hit & (SCE_CTRL_LEFT | SCE_CTRL_UP)) ? 4 : 0;
+            if (step) { pick = (pick + step) % 5; load(pick, vbo); restart = 1; play(S_CLICK); }
             if (hit & (SCE_CTRL_CROSS | SCE_CTRL_START)) { menu = 0; restart = 1; }
             music = engVol = 0;
         } else if (dead) {
@@ -1434,18 +1540,87 @@ int main(void) {
             pitch = fminf(1.2f, fmaxf(-1.2f, pitch - ry * fabsf(ry) * (aim ? 1.0f : 2.2f) * dt));
             float sp = (pad.buttons & SCE_CTRL_CIRCLE) && !aim ? 11 : (aim ? 2.5f : 5);
             float fx = sinf(yaw), fz = cosf(yaw);
-            if (ride <= 0 && drive < 0 && !fly) walk(&px, &pz, py, (-fx * ly - fz * lx) * sp * dt, (-fz * ly + fx * lx) * sp * dt);
+            if (ride <= 0 && drive < 0 && !fly && !riding && !chair) walk(&px, &pz, py, (-fx * ly - fz * lx) * sp * dt, (-fz * ly + fx * lx) * sp * dt);
             bob += (fabsf(lx) + fabsf(ly)) * sp * dt * 1.6f;
             probe = py;
-            if (ride <= 0 && !fly && (hit & SCE_CTRL_CROSS) && py <= under(px, pz) + 0.01f) vy = 4.5f;
+            if (ride <= 0 && !fly && !riding && !chair && (hit & SCE_CTRL_CROSS) && py <= under(px, pz) + 0.01f) vy = 4.5f;
             vy -= 13 * dt; py += vy * dt;
             if (py <= under(px, pz)) { py = under(px, pz); vy = 0; }
+            /* snow gear and chairlift */
+            if (map == 4) {
+                if (hit & SCE_CTRL_TRIANGLE) { gear = gear % 3 + 1; hit &= ~SCE_CTRL_TRIANGLE; play(S_CLICK); }
+                if (chair) {
+                    pz += 9 * dt; px = 119.2f; py = snowY(118, pz) + 2.6f; vy = 0;
+                    if (pz > 130) { chair = 0; px = 112; py = snowY(px, pz); }
+                    hit &= ~SCE_CTRL_SQUARE;
+                } else if ((hit & SCE_CTRL_SQUARE) && fabsf(px - 118) < 5 && pz < 24) { chair = 1; riding = 0; pz = 16; hit &= ~SCE_CTRL_SQUARE; play(S_DING); }
+                else if (hit & SCE_CTRL_SQUARE) { riding = !riding; svx = svz = svy = 0; hit &= ~SCE_CTRL_SQUARE; }
+                if (riding) {
+                    float gas = (pad.buttons & SCE_CTRL_RTRIGGER) ? 1 : 0, brake = (pad.buttons & SCE_CTRL_LTRIGGER) ? 1 : 0;
+                    int air = py > snowY(px, pz) + 0.25f;
+                    if (air) { spin += lx * 6 * dt; }
+                    else {
+                        yaw -= lx * (gear == 2 ? 2.5f : 2) * dt;
+                        float sx = sinf(yaw), sz = cosf(yaw), v = svx * sx + svz * sz;
+                        float slope = (snowY(px + sx, pz + sz) - snowY(px - sx, pz - sz)) / 2;
+                        if (slope > 1) slope = 0;
+                        v += (-(gear == 3 ? 4 : 15) * slope + gas * (gear == 3 ? 16 : 4) - brake * 14 * (v > 0)) * dt;
+                        v = fminf(gear == 3 ? 24 : 28, fmaxf(-6, v * (1 - (gear == 3 ? 0.5f : 0.12f) * dt)));
+                        svx = sx * v; svz = sz * v;
+                        if (hit & SCE_CTRL_CROSS) { svy += 5; py += 0.3f; }
+                    }
+                    float nx = px + svx * dt, nz = pz + svz * dt;
+                    probe = py;
+                    if (nx > 2 && nx < 142 && nz > 2 && nz < 142 && floorAt(nx, nz) < py + 1.2f) { px = nx; pz = nz; }
+                    else { svx *= -0.2f; svz *= -0.2f; }
+                    float g = snowY(px, pz), ny = py + svy * dt - 13 * dt * dt;
+                    if (ny <= g) {
+                        if (air && fabsf(spin) > 2.5f) { score += (int)(fabsf(spin) / PI + 0.5f) * 180; play(S_DING); }
+                        spin = 0; svy = fminf(12, fmaxf(-30, (g - py) / fmaxf(dt, 0.001f))); py = g;
+                    } else { py = ny; svy -= 13 * dt; }
+                    vy = 0; pitch = 0;
+                }
+                if (riding || chair) hit &= ~(SCE_CTRL_CROSS | SCE_CTRL_SQUARE);
+            }
+
+            /* airliner: square at the cockpit to fly, square again once stopped */
+            if (!fly && drive < 0 && (hit & SCE_CTRL_SQUARE))
+                for (int i = 0; i < planeN; i++) {
+                    float dx = px - plane[i].x, dz = pz - plane[i].z;
+                    float u = dx * sinf(plane[i].h) + dz * cosf(plane[i].h);
+                    if (py > 1.5f && py < 3 && u > 5.5f && dx * dx + dz * dz < 100) {
+                        fly = 2; pn = i; stampPlane(i, 0); hit = 0; yaw = plane[i].h; break;
+                    }
+                }
+            if (fly == 2) {
+                float thr = (pad.buttons & SCE_CTRL_RTRIGGER ? 1 : 0) - (pad.buttons & SCE_CTRL_LTRIGGER ? 1 : 0);
+                float *v = &plane[pn].v, *h = &plane[pn].h, *y = &plane[pn].y;
+                *v = fminf(34, fmaxf(0, *v + (thr * 9 - (*y < 0.1f && thr <= 0 ? 3 : 0)) * dt));
+                *h -= lx * fminf(1, *v / 10) * 0.9f * dt;
+                float climb = *v > 16 ? ly * 11 : -6;
+                *y = fminf(70, fmaxf(0, *y + climb * dt));
+                float nx = plane[pn].x + sinf(*h) * *v * dt, nz = plane[pn].z + cosf(*h) * *v * dt;
+                float tx = nx + sinf(*h) * 13, tz = nz + cosf(*h) * 13;
+                int inMap = tx > 1 && tz > 1 && tx < 143 && tz < 143;
+                probe = 0;
+                if (nx > -150 && nz > -150 && nx < 290 && nz < 290 && !(inMap && height[(int)tx][(int)tz] > *y + 1)) { plane[pn].x = nx; plane[pn].z = nz; }
+                else if (*y < 12) *v = 0;
+                else *h += PI;
+                px = plane[pn].x; pz = plane[pn].z; py = *y + 2; vy = 0; yaw = *h; pitch = 0;
+                engHz = 30 + *v * 2.5f; engVol = 0.4f + *v * 0.012f;
+                if ((hit & SCE_CTRL_SQUARE) && *y < 0.3f && *v < 3 && px > 14 && pz > 14 && px < 130 && pz < 130) {
+                    fly = 0; *v = *y = 0; stampPlane(pn, 1); engVol = 0; py = 2;
+                    px += sinf(*h) * 3; pz += cosf(*h) * 3;
+                }
+                hit = 0;
+            }
+
             /* helicopter, then cars: square gets in and out */
             bombT -= dt;
             if (!fly && drive < 0 && (hit & SCE_CTRL_SQUARE) && (px-hx)*(px-hx) + (pz-hz)*(pz-hz) < 12 && fabsf(py - hy) < 1) {
                 fly = 1; hit = 0; yaw = hyaw;
             }
-            if (fly) {
+            if (fly == 1) {
                 float nx = hx + (-fx * ly - fz * lx) * 14 * dt, nz = hz + (-fz * ly + fx * lx) * 14 * dt;
                 float lift_ = (pad.buttons & SCE_CTRL_RTRIGGER ? 8 : 0) - (pad.buttons & SCE_CTRL_LTRIGGER ? 8 : 0);
                 probe = hy;
@@ -1462,6 +1637,7 @@ int main(void) {
                     if (floorAt(x, z) <= hy + 0.55f) { fly = 0; px = x; pz = z; engVol = 0; }
                 }
                 hit = 0;
+            } else if (fly == 2) {
             } else if (drive >= 0) {
                 probe = 0;
                 float *v = &cars[drive].v, *a = &cars[drive].yaw;
@@ -1578,7 +1754,7 @@ int main(void) {
                 }
             } else if (((hit & SCE_CTRL_SQUARE) || mags[gun] == 0) && mags[gun] < size && res[gun] > 0) {
                 reload = reloadTime[gun]; play(S_RELOAD);
-            } else if (drive < 0 && !fly && (pad.buttons & SCE_CTRL_RTRIGGER) && cool <= 0 && mags[gun] > 0) {
+            } else if (map != 4 && drive < 0 && !fly && (pad.buttons & SCE_CTRL_RTRIGGER) && cool <= 0 && mags[gun] > 0) {
                 mags[gun]--; cool = fireRate[gun]; recoil = 1;
                 play(shot[gun]);
                 float dx = fx * cosf(pitch), dy = sinf(pitch), dz = fz * cosf(pitch);
@@ -1684,7 +1860,7 @@ int main(void) {
                     hitX = e->x; hitZ = e->z; hitT = 1.2f; play(S_HURT);
                 }
             }
-            if (left == 0 && alive == 0) { wave++; left = 5 + wave * 3; spawnT = 5; res[0] += 90; res[1] += 120; res[2] += 100; res[3] += 20; res[4] += 2; }
+            if (map != 4 && left == 0 && alive == 0) { wave++; left = 5 + wave * 3; spawnT = 5; res[0] += 90; res[1] += 120; res[2] += 100; res[3] += 20; res[4] += 2; }
             hurt -= dt;
             if (hurt <= 0) health = fmaxf(health, fminf(50, health + 25 * dt));
             if (wave != lastWave) {                  /* chests refill each wave */
@@ -1728,6 +1904,8 @@ int main(void) {
         glFogf(GL_FOG_DENSITY, map ? 0.006f : 0.011f);
         float cx0 = map ? 72 : 52, cz0 = map ? 72 : 52, orbit = clockT * 0.15f;
         if (menu) gluLookAt(cx0 + sinf(orbit) * 55, 34, cz0 + cosf(orbit) * 55, cx0, 2, cz0, 0, 1, 0);
+        else if (fly == 2) gluLookAt(px - sinf(yaw) * 30, py + 11, pz - cosf(yaw) * 30, px, py + 2, pz, 0, 1, 0);
+        else if (riding || chair) gluLookAt(px - sinf(yaw) * 6, py + 3.2f, pz - cosf(yaw) * 6, px + sinf(yaw) * 3, py + 0.8f, pz + cosf(yaw) * 3, 0, 1, 0);
         else if (fly) gluLookAt(px - sinf(yaw) * 11, py + 5.5f, pz - cosf(yaw) * 11, px, py + 1.2f, pz, 0, 1, 0);
         else if (drive >= 0) gluLookAt(px - sinf(yaw) * 7, 3.6f, pz - cosf(yaw) * 7, px + sinf(yaw) * 3, 1, pz + cosf(yaw) * 3, 0, 1, 0);
         else gluLookAt(px, ey, pz, px + lookX, ey + lookY, pz + lookZ, 0, 1, 0);
@@ -1751,10 +1929,36 @@ int main(void) {
             if (d2 < 900) clubbers(clockT, d2);
         }
         if (hx > -900) {
-            rotor += fly ? dt * 22 : 0;
+            rotor += fly == 1 ? dt * 22 : 0;
             int from = nv;
             drawHeli(hx, hy, hz, hyaw, rotor);
             if (hy < 1) cast(dbuf, from, nv, zshad, &zs, 90000, hy);
+        }
+        for (int i = 0; i < planeN; i++) {
+            int from = nv;
+            planeModel(i);
+            if (plane[i].y < 1) cast(dbuf, from, nv, zshad, &zs, 90000, 0);
+        }
+        if (map == 4) {
+            for (int i = 0; i < 8; i++) {                        /* moving chairs */
+                float z = 16 + fmodf(clockT * 9 + i * 14.25f, 114);
+                model(119.2f, z, 0); oy = snowY(118, z) + 2.6f;
+                box(0, 0.35f, 0, 0.6f, 0.08f, 0.35f, RGB(230,60,60)); box(0, 0.75f, -0.35f, 0.6f, 0.35f, 0.06f, RGB(230,60,60));
+                box(0, 2.1f, 0, 0.05f, 1.4f, 0.05f, RGB(70,75,90));
+            }
+            if (riding) {
+                model(px, pz, yaw + spin); oy = py;
+                if (gear == 1) for (int s = -1; s <= 1; s += 2) box(s * 0.18f, 0.05f, 0.1f, 0.08f, 0.03f, 1.0f, RGB(255,60,120));
+                else if (gear == 2) box(0, 0.05f, 0, 0.24f, 0.04f, 0.85f, RGB(40,220,210));
+                else { box(0, 0.5f, 0, 0.45f, 0.28f, 0.95f, RGB(230,40,50)); box(0, 0.9f, 0.55f, 0.35f, 0.2f, 0.25f, RGB(35,35,45));
+                       box(0, 0.12f, -0.5f, 0.35f, 0.12f, 0.75f, RGB(30,30,35));
+                       for (int s = -1; s <= 1; s += 2) box(s * 0.55f, 0.06f, 0.8f, 0.09f, 0.04f, 0.6f, RGB(200,205,220)); }
+                float base = gear == 3 ? 0.65f : 0.08f;
+                for (int s = -1; s <= 1; s += 2) { box(s * 0.16f, base + 0.35f, 0, 0.11f, 0.35f, 0.13f, RGB(40,45,70)); box(s * 0.36f, base + 0.95f, 0.15f, 0.08f, 0.08f, 0.28f, RGB(255,140,40)); }
+                box(0, base + 1.0f, 0, 0.27f, 0.33f, 0.18f, RGB(255,140,40));
+                box(0, base + 1.52f, 0, 0.17f, 0.17f, 0.17f, RGB(245,200,170)); box(0, base + 1.68f, 0, 0.2f, 0.07f, 0.2f, RGB(60,120,230));
+                box(0, base + 1.55f, 0.18f, 0.14f, 0.05f, 0.02f, RGB(20,25,40));
+            }
         }
         for (int i = 0; i < carN; i++) {
             int from = nv;
@@ -1922,7 +2126,7 @@ int main(void) {
             box(gx, gy + 0.012f, muzzle, 0.004f, 0.022f, 0.004f, RGB(255,190,90));
             box(gx, gy + 0.012f, muzzle, 0.01f, 0.01f, 0.01f, RGB(255,230,180));
         }
-        if (!menu && drive < 0 && !fly) draw(dbuf, gunAt, nv - gunAt);
+        if (!menu && drive < 0 && !fly && map != 4) draw(dbuf, gunAt, nv - gunAt);
 
         /* HUD */
         glMatrixMode(GL_PROJECTION); glLoadIdentity();
@@ -1956,10 +2160,16 @@ int main(void) {
         text(26, 458, 4, "MED", white);   number(80, 458, 4, meds, white);
         text(120, 458, 4, "NADE", white); number(190, 458, 4, nades, white);
         if (!menu && !dead) {
-            if (fly) text(250, 480, 5, "R UP  L DOWN  X BOMB", white);
+            if (fly == 2) text(230, 480, 5, "R POWER  STICK DOWN CLIMB", white);
+            else if (fly) text(250, 480, 5, "R UP  L DOWN  X BOMB", white);
             else if (drive < 0 && (px-hx)*(px-hx) + (pz-hz)*(pz-hz) < 12 && fabsf(py - hy) < 1) text(380, 390, 5, "SQUARE FLY", white);
             if (map == 0 && px > clubX + 8.5f && px < clubX + 11 && pz > clubZ + 3 && pz < clubZ + 11)
                 text(320, 420, 5, "SQUARE NEXT TRACK", RGB(255,90,200));
+        }
+        if (!menu && map == 4) text(245, 505, 4, gear == 1 ? "SKIS  SQUARE RIDE  TRIANGLE GEAR" : (gear == 2 ? "SNOWBOARD  SQUARE RIDE  TRIANGLE GEAR" : "SNOWMOBILE  SQUARE RIDE  TRIANGLE GEAR"), RGB(30,40,80));
+        for (int i = 0; i < planeN && !fly && !menu; i++) {
+            float dx = px - plane[i].x, dz = pz - plane[i].z;
+            if (py > 1.5f && py < 3 && dx * sinf(plane[i].h) + dz * cosf(plane[i].h) > 5.5f && dx * dx + dz * dz < 100) text(380, 390, 5, "SQUARE FLY", white);
         }
         if (near >= 0 && !dead) text(420, 340, 6, "OPEN", RGB(255,210,60));
         if (at >= 0 && ride <= 0 && !dead) text(350, 380, 5, "TRIANGLE LIFT", white);
@@ -1977,7 +2187,7 @@ int main(void) {
         rect(14, 14, 144, 144, RGBA(10,5,30,150));              /* minimap */
         for (int i = 0; i < G; i += 2)
             for (int j = 0; j < G; j += 2)
-                if (height[i][j] > 2.5f) rect(155 - i, 155 - j, 2, 2, RGBA(170,140,210,170));
+                if (map != 4 && height[i][j] > 2.5f) rect(155 - i, 155 - j, 2, 2, RGBA(170,140,210,170));
         for (int i = 0; i < chestN; i++)
             if (!chest[i].open) rect(155 - chest[i].x, 155 - chest[i].z, 3, 3, RGB(255,200,40));
         for (int i = 0; i < MAXZ; i++)
@@ -1996,7 +2206,7 @@ int main(void) {
                 }
             }
         }
-        if (!menu && !dead && !paused && spawnT > 1.5f) {
+        if (!menu && !dead && !paused && map != 4 && spawnT > 1.5f) {
             text(352, 120, 9, "ROUND", RGB(255,60,170)); number(568, 120, 9, wave, white);
         }
         if (dead) {
@@ -2016,7 +2226,7 @@ int main(void) {
             }
         }
         if (menu) {
-            static const char *names[4] = {"MIAMI", "DOME", "TERMINAL", "NUKETOWN"};
+            static const char *names[5] = {"MIAMI", "DOME", "TERMINAL", "NUKETOWN", "SKI RESORT"};
             nv = hudAt;
             text(300, 60, 12, "VICE DEAD", RGB(255,60,150));
             text(358, 160, 5, "CHOOSE MAP", white);
