@@ -1342,14 +1342,17 @@ static void zombie(const Zombie *e, int i) {
     if (bikini) tube(0, 0.86f, 0.02f, 0.21f, 0, 0.98f, 0.035f, 0.166f, 0.7f, wear);   /* bottoms */
     if (!man && !bikini && !(k & 1)) tube(0, 0.70f, 0.02f, 0.21f, 0, 0.95f, 0.02f, 0.19f, 0.7f, wear);
     tube(0, 1.03f, 0.04f, man ? 0.18f : 0.13f, x, 1.29f, 0.09f, man ? 0.2f : 0.14f, 0.65f, man ? wear : skin);
-    tube(x, 1.28f, 0.09f, man ? 0.2f : (bikini ? 0.175f : 0.155f), x, 1.46f, 0.11f, 0.2f * b, 0.68f, bikini ? skin : wear);
+    tube(x, 1.28f, 0.09f, man ? 0.2f : (bikini ? 0.145f : 0.155f), x, 1.46f, 0.11f, 0.2f * b, 0.68f, bikini ? skin : wear);
     /* no top/strap for the topless club Easter egg */
-    if (!man) chestFront(x, skin, wear, glam);
-    if (bikini && !man) {   /* big boobs + nipples */
+    if (!man && !bikini) chestFront(x, skin, wear, glam);
+    if (bikini && !man) {   /* proper rounded hot boobs */
         for (int s = -1; s <= 1; s += 2) {
-            float bx = x + s * 0.052f, by = 1.345f, bz = 0.195f;
-            ball(bx, by, bz, 0.032f, shade(skin, 0.78f));                 /* areola */
-            ball(bx, by + 0.004f, bz + 0.018f, 0.011f, RGB(175, 75, 95));  /* nipple */
+            float bx = x + s * 0.068f;
+            float by = 1.33f;
+            float bz = 0.145f;
+            blob(bx, by, bz, 0.078f, 0.072f, skin);                     /* main breast */
+            blob(bx, by - 0.008f, bz + 0.055f, 0.028f, 0.022f, shade(skin, 0.72f));  /* areola */
+            ball(bx, by - 0.004f, bz + 0.082f, 0.012f, RGB(160, 70, 90)); /* nipple */
         }
     }
     tube(x, 1.46f, 0.11f, 0.2f * b, x, 1.57f, 0.12f, 0.085f, 0.6f, man ? wear : skin);
