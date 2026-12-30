@@ -1,5 +1,6 @@
 /* VICE DEAD - first-person zombie survival, Miami sunset (PS Vita, vitaGL)
- * Left stick move | Right stick look | R fire | L aim | Square reload
+ * Left stick move (flick forward twice to run) | Right stick look | R fire | L aim | Square reload
+ * On a dirt bike: left/right changes the engine sound
  * Cross jump | Circle sprint | Triangle swap gun | D-pad left/right skin | up medkit | down grenade | Square opens chests | Start pause */
 #include <vitaGL.h>
 #include <psp2/ctrl.h>
@@ -15,7 +16,7 @@
 #define G 144           /* 1m cells */
 #define CHESTS 64
 #define N 72                /* map is N x N cells of 2m = 144m */
-#define MAXZ 20
+#define MAXZ 28
 #define SUNX 0.65f          /* shadow offset per metre of height */
 #define SUNZ 0.3f
 #define SHADOW RGBA(25,5,50,120)
@@ -42,7 +43,7 @@ static int shadN, spillN;              /* path distance to the player */
 static float ox, oz, oc = 1, os, tall = 1; /* model transform */
 
 /* ---------- Sound: synthesized at startup, mixed on its own thread ---------- */
-enum { S_RIFLE, S_MP7, S_HURT, S_CLICK, S_BOOM, S_GULP, S_DING, S_RELOAD, S_THWIP, S_COUNT };
+enum { S_RIFLE, S_MP7, S_HURT, S_CLICK, S_BOOM, S_GULP, S_DING, S_RELOAD, S_THWIP, S_HORN, S_COUNT };
 #define SLEN 48000                      /* 1 s at 48 kHz */
 static volatile float music, tone = 0.05f; /* club loudness and muffling */
 #define BEAT 21654                        /* 133 bpm */
@@ -59,7 +60,7 @@ static void makeMusic(void) {
         float v = sinf(2*PI*(46*t + 5.5f*(1 - expf(-t*28)))) * expf(-t*6) * 1.25f;
         if (bar % 8 == 7 && beat % 4 > 1) v *= 0.2f;        /* drop the kick for the build */
         if (beat & 1) v += (hiss * 0.3f + sinf(2*PI*190*t) * 0.2f) * expf(-t*24);
-        int s16 = (i % (BEAT * 4)) / step;
+        int s16 = (i % (BEAT * 4)) / step & 15;
         float u = (i % step) / 48000.0f - ((s16 & 1) ? 0.016f : 0);        /* garage swing */
         if (u > 0) v += hiss * expf(-u * (s16 % 4 == 2 ? 30 : 110)) * (s16 % 4 == 2 ? 0.17f : 0.07f);
         int note = line[bar & 1][s16];
@@ -96,6 +97,7 @@ static void makeAlt(void) {
     }
 }
 static volatile float engHz = 45, engVol;
+static volatile int engType;            /* 0 classic, 1 two-stroke, 2 four-stroke */
 static short snd[S_COUNT][SLEN];
 static struct { const short *d; volatile int pos; float vol; } voice[12];
 
@@ -132,9 +134,107 @@ static void makeSounds(void) {
         /* MW3 suppressed ACR thwip hitmarker */
         v[S_THWIP] = (sinf(2*PI*(1800*t - 900*t*t)) * expf(-t * 28) * 0.45f
                     + (n - low) * 0.18f * expf(-t * 55)) * (t < 0.08f ? 1 : 0);
+        v[S_HORN] = tanhf((sinf(2*PI*233*t) + sinf(2*PI*294*t) + sinf(2*PI*349*t)) * 1.4f) * fminf(1, t*30) * fminf(1, (1 - t) * 6) * 0.7f;
         for (int k = 0; k < S_COUNT; k++)
             snd[k][i] = (short)(fmaxf(-1, fminf(1, v[k])) * 22000);
     }
+}
+static volatile int fsong = -1;
+/* Four original festival tracks, synthesized sample by sample. 0 braindance, 1 bumpy bassline, 2 techno, 3 house */
+#define SINE(x) sinf(2 * PI * (x))
+static float songSample(int k, unsigned n) {
+    static const int bpm[4] = {150, 136, 140, 124};
+    static float last, lp;
+    float spb = 48000.0f * 60 / bpm[k], sps = spb / 4;
+    unsigned sn = (unsigned)(n / sps), beatN = sn / 4, bar = beatN / 4;
+    int s16 = sn & 15, sect = bar % 16;                     /* 16-bar loop: 0-11 groove, 12-13 break, 14-15 build */
+    float t = fmodf(n, spb) / 48000.0f, u = fmodf(n, sps) / 48000.0f, w = fmodf(n, spb * 16) / 48000.0f;
+    float noise = rand() / (float)RAND_MAX * 2 - 1, hiss = noise - last; last = noise;
+    float kick = tanhf(SINE(46 * t + 7 * (1 - expf(-t * 32))) * expf(-t * 6.5f) * 2.2f);
+    float duck = fminf(1, t * 6.5f), drums = sect < 12, v = 0;
+    if (k == 0) {                       /* BRAINDANCE: skittering breaks, glassy bells, acid and a wide soft pad */
+        static const int brk[2] = {0x8221, 0x8148}, snr[2] = {0x1010, 0x1094}, bell[16] = {0,7,12,3, 15,10,19,7, 0,22,12,15, 3,19,10,24};
+        static const float chord[4][3] = {{220,261.6f,329.6f},{174.6f,220,261.6f},{196,246.9f,293.7f},{164.8f,207.7f,246.9f}};
+        int c = bar % 4, pat = bar & 1;
+        float rt = (s16 >= 12 && (bar % 4) == 3) ? fmodf(u, sps / 48000 / (2 + (s16 - 12))) : u;   /* stutters */
+        if (sect != 12) {
+            if (brk[pat] >> (15 - s16) & 1) v += tanhf(SINE(48 * rt + 5 * (1 - expf(-rt * 45))) * expf(-rt * 16) * 2);
+            if (snr[pat] >> (15 - s16) & 1) v += (hiss * 0.45f + SINE(195 * rt) * 0.3f) * expf(-rt * 28);
+            v += hiss * expf(-rt * ((s16 & 3) == 2 ? 60 : 210)) * 0.13f;
+        }
+        for (int j = 0; j < 3; j++) v += (SINE(chord[c][j] * w) + SINE(chord[c][j] * 1.006f * w)) * 0.045f;
+        float f = 440 * powf(2, bell[(sn * 3) & 15] / 12.0f);
+        v += SINE(f * u + 0.35f * SINE(f * 3.01f * u)) * expf(-u * 22) * ((sn % 5) ? 0.13f : 0);
+        float root = chord[c][0] / 4;
+        v += tanhf(SINE(root * w) * 1.8f) * 0.5f * (drums ? duck : 1);
+        if (sect >= 4 && sect < 12) { float env = expf(-u * 18); v += tanhf(SINE(root * 4 * u + env * 0.9f * SINE(root * 8 * u)) * 3) * env * 0.16f; }
+    } else if (k == 1) {                /* BUMPY: swung 4x4, bouncing wobble bass and chopped vowels */
+        static const int bass[16] = {0,0,1,1, 0,1,0,1, 0,0,1,1, 0,1,1,0}, note[16] = {0,0,0,0, 0,3,0,12, 0,0,-2,-2, 0,5,3,0};
+        float root = 49 * powf(2, ((bar % 4) == 2 ? -4 : (bar % 4) == 3 ? -2 : 0) / 12.0f);
+        if (drums) v += kick * 1.15f;
+        if ((beatN & 1) && sect != 12) v += (hiss * 0.34f + SINE(230 * t) * 0.15f) * expf(-t * 20);
+        float us = u - ((s16 & 1) ? 0.018f : 0);
+        if (us > 0) v += hiss * expf(-us * ((s16 & 3) == 2 ? 28 : 130)) * ((s16 & 3) == 2 ? 0.17f : 0.08f);
+        if (bass[s16] && us > 0 && sect != 12) {
+            float f = root * powf(2, note[s16] / 12.0f) * (1 + 0.5f * expf(-us * 90)), env = expf(-us * 7);
+            float a = f * us, wob = SINE(a + (0.6f + 2.8f * env) * SINE(a * 2) * 0.16f);
+            v += tanhf(wob * (2 + 3 * env)) * env * 0.75f * (drums ? fminf(1, t * 9 + 0.25f) : 1);
+            v += SINE(a * 0.5f) * env * 0.35f;
+        }
+        if ((s16 == 3 || s16 == 7 || s16 == 10 || s16 == 14) && (bar & 1)) {
+            float f = root * ((s16 & 2) ? 8 : 6), env = expf(-u * 16);
+            v += (SINE(f * u) + SINE(f * 2.5f * u) * 0.5f + SINE(f * 3.8f * u) * 0.3f) * env * fminf(1, u * 200) * 0.16f;
+        }
+        for (int j = 0; j < 3; j++) { static const float m[3] = {4, 4.76f, 6}; v += SINE(root * m[j] * w) * 0.028f * duck; }
+    } else if (k == 2) {                /* TECHNO: driving kick, rolling sub rumble, metallic stabs, a big build */
+        if (drums) v += kick * 1.3f;
+        float f = 43.65f * powf(2, (bar % 8 >= 6) ? 1 / 12.0f : 0);
+        float roll = (s16 & 3) ? expf(-u * 9) : 0;
+        v += tanhf(SINE(f * w) * 2.4f) * roll * duck * 0.8f;
+        if ((s16 & 3) == 2) v += hiss * expf(-u * 24) * 0.24f;
+        v += hiss * expf(-u * 150) * 0.07f;
+        if ((beatN & 1) && sect >= 4 && sect < 12) v += hiss * expf(-t * 30) * 0.22f;
+        if (s16 == 3 || s16 == 6 || s16 == 11 || s16 == 14) {
+            float fm = 1.5f + (sect % 8) * 0.35f;
+            v += tanhf(SINE(f * 8 * u + fm * 0.16f * SINE(f * 11.3f * u)) * 2) * expf(-u * 17) * (sect >= 2 ? 0.24f : 0);
+        }
+        if (sect >= 14) {
+            float r = (bar % 16 - 14 + fmodf(n, spb * 4) / (spb * 4)) / 2;
+            float roll2 = fmodf(n, r > 0.75f ? sps / 2 : sps) / 48000.0f;
+            v += hiss * expf(-roll2 * 60) * (0.1f + r * 0.35f) + SINE((200 + 900 * r) * w) * r * 0.12f;
+        }
+    } else {                            /* HOUSE: warm sub, off-beat organ-piano chords, claps and shaker */
+        static const float chord[4][4] = {{220,261.6f,329.6f,392},{174.6f,220,261.6f,329.6f},{146.8f,174.6f,220,261.6f},{196,246.9f,293.7f,349.2f}};
+        static const int bl[16] = {0,0,1,0, 0,0,1,1, 0,0,1,0, 0,1,1,0};
+        int c = (bar / 2) % 4;
+        if (drums) v += kick * 1.1f;
+        if ((beatN & 1) && sect != 12) for (int j = 0; j < 3; j++) { float d = t - j * 0.011f; if (d > 0) v += hiss * expf(-d * 42) * 0.16f; }
+        if ((s16 & 3) == 2) v += hiss * expf(-u * 17) * 0.2f;
+        v += hiss * expf(-u * 90) * ((s16 & 1) ? 0.07f : 0.035f);
+        if (bl[s16]) { float f = chord[c][0] / 4 * ((s16 == 7 || s16 == 14) ? 2 : 1), env = expf(-u * 6);
+            v += tanhf(SINE(f * u + 0.12f * SINE(f * 2 * u)) * 2) * env * 0.75f * duck; }
+        if (s16 == 2 || s16 == 5 || s16 == 8 || s16 == 11) {
+            float env = expf(-u * 9) * fminf(1, u * 400);
+            for (int j = 0; j < 4; j++) v += (SINE(chord[c][j] * 2 * u) + SINE(chord[c][j] * 4 * u) * 0.25f) * env * 0.085f;
+        }
+        if (sect >= 12) for (int j = 0; j < 4; j++) v += SINE(chord[c][j] * w) * 0.06f;
+    }
+    lp += (v - lp) * (k == 2 && sect == 13 ? 0.15f : 0.85f);
+    return tanhf(lp * 1.15f);
+}
+/* dirt bike motors: sharp ringing pops for a two-stroke, slow heavy thumps for a four-stroke */
+static float bikeSample(int type, float hz) {
+    static float ph, amp = 1, low;
+    float noise = rand() / (float)RAND_MAX * 2 - 1;
+    ph += hz * (type == 1 ? 2.1f : 0.62f) / 48000;
+    if (ph >= 1) { ph -= 1; amp = 0.7f + rand() % 100 * 0.006f; }
+    low += (noise - low) * 0.22f;
+    if (type == 1) {
+        float pop = expf(-ph * 5.5f);
+        return tanhf((sinf(2*PI*ph*3) * 1.1f + (ph * 2 - 1) * 0.5f + noise * 0.55f + sinf(2*PI*ph*8) * 0.45f) * pop * amp * 2.2f) * 0.85f;
+    }
+    float thump = expf(-ph * 6);
+    return tanhf((sinf(2*PI*ph*2) * 1.4f + low * 2.6f + sinf(2*PI*ph*5) * 0.35f) * thump * amp * 2.0f + sinf(2*PI*ph) * 0.3f);
 }
 static int audioThread(SceSize args, void *argp) {
     static short out[2][256];
@@ -145,10 +245,13 @@ static int audioThread(SceSize args, void *argp) {
             static int mp; static float lp;
             lp += ((track ? alt[track - 1][mp % (BEAT * 8)] : mus[mp]) - lp) * tone; mp = (mp + 1) % (BEAT * BEATS);
             mix += lp * music;
+            static unsigned sn;
+            if (fsong >= 0) mix += songSample(fsong, sn++) * 25000;
             static float ph, hz = 45, ev;
             hz += (engHz - hz) * 0.0008f; ev += (engVol - ev) * 0.001f;
             ph += hz / 48000; if (ph >= 2) ph -= 2;
-            if (ev > 0.01f)          /* firing pulses plus a half-rate burble */
+            if (ev > 0.01f && engType) mix += bikeSample(engType, hz) * ev * 13000;
+            else if (ev > 0.01f)     /* firing pulses plus a half-rate burble */
                 mix += ev * 7000 * (sinf(2*PI*ph) * 0.55f + sinf(4*PI*ph) * 0.3f + sinf(PI*ph) * 0.45f + sinf(9*PI*ph) * 0.08f)
                        * (0.75f + 0.25f * sinf(PI*ph));
             for (int v = 0; v < 12; v++)
@@ -364,6 +467,10 @@ static void villa(int x, int z) {
     addChest(x + 16, 0, z + 16);
     addChest(x + 21, 3.0f, z + 21);
 }
+static float clockT;
+static int sides = 20;                   /* fewer for distant models */
+static void tube(float ax, float ay, float az, float ar, float bx, float by, float bz, float br, float depth, unsigned c);
+static void sign3d(float x, float y, float z, int face, float s, const char *t, unsigned c);
 static struct { float x, z, yaw, v; unsigned paint; } cars[16];
 static int carN;
 static int mapId;
@@ -374,7 +481,102 @@ static void car(int x, int z, unsigned paint) {
 static int map;
 static char isBike[16];
 static void addBike(float x, float z) {
-    if (carN < 16) { cars[carN].x = x; cars[carN].z = z; cars[carN].yaw = 0; cars[carN].v = 0; isBike[carN] = 1; cars[carN++].paint = RGB(120,230,40); }
+    if (carN < 16) { cars[carN].x = x; cars[carN].z = z; cars[carN].yaw = 0; cars[carN].v = 0; isBike[carN] = 1; cars[carN++].paint = RGB(25,85,215); }
+}
+#define GOLD RGB(232,184,55)
+#define TYRE RGB(26,24,28)
+/* a wheel standing in the Y-Z plane: knobbly tyre, gold rim, spokes and hub */
+static void wheel(float y, float z, float r, float spin) {
+    for (int i = 0; i < 16; i++) {
+        float a = i * PI / 8 + spin, b = a + PI / 8;
+        for (int s = -1; s <= 1; s += 2) {
+            float x = s * 0.065f;
+            float o0[3] = {x, y + sinf(a) * r, z + cosf(a) * r}, o1[3] = {x, y + sinf(b) * r, z + cosf(b) * r};
+            float m0[3] = {x, y + sinf(a) * r * 0.74f, z + cosf(a) * r * 0.74f}, m1[3] = {x, y + sinf(b) * r * 0.74f, z + cosf(b) * r * 0.74f};
+            float g0[3] = {x * 0.8f, y + sinf(a) * r * 0.60f, z + cosf(a) * r * 0.60f}, g1[3] = {x * 0.8f, y + sinf(b) * r * 0.60f, z + cosf(b) * r * 0.60f};
+            quad(o0, o1, m1, m0, TYRE); quad(m0, m1, g1, g0, shade(GOLD, s > 0 ? 1 : 0.8f));
+        }
+        float t0[3] = {-0.065f, y + sinf(a) * r, z + cosf(a) * r}, t1[3] = {0.065f, y + sinf(a) * r, z + cosf(a) * r};
+        float t2[3] = {0.065f, y + sinf(b) * r, z + cosf(b) * r}, t3[3] = {-0.065f, y + sinf(b) * r, z + cosf(b) * r};
+        quad(t0, t1, t2, t3, i & 1 ? TYRE : RGB(52,48,56));
+        if (i % 2 == 0) { float c[3] = {0, y, z}, p[3] = {0, y + sinf(a) * r * 0.62f, z + cosf(a) * r * 0.62f}, q[3] = {0, y + sinf(a + 0.09f) * r * 0.62f, z + cosf(a + 0.09f) * r * 0.62f}; quad(c, p, q, c, GOLD); }
+    }
+    box(0, y, z, 0.09f, 0.06f, 0.06f, RGB(200,205,215));
+}
+/* a flat side panel given as four (z,y) corners, on both sides of the bike */
+static void panel(float x, float z0, float y0, float z1, float y1, float z2, float y2, float z3, float y3, unsigned c) {
+    for (int s = -1; s <= 1; s += 2) {
+        float a[3] = {s * x, y0, z0}, b[3] = {s * x, y1, z1}, d[3] = {s * x, y2, z2}, e[3] = {s * x, y3, z3};
+        quad(a, b, d, e, shade(c, s > 0 ? 1.08f : 0.85f));
+    }
+}
+/* motocross bike, nose towards +z */
+static void drawDirtBike(int i) {
+    unsigned blue = cars[i].paint, black = RGB(24,24,30), alu = RGB(175,180,192), white = RGB(240,242,248);
+    model(cars[i].x, cars[i].z, cars[i].yaw);
+    wheel(0.42f, 0.78f, 0.42f, 0); wheel(0.39f, -0.68f, 0.39f, 0);
+    for (int s = -1; s <= 1; s += 2) {
+        for (int k = 0; k < 7; k++) {                                        /* raked forks: gold tops, silver sliders */
+            float t = k / 6.0f;
+            box(s * 0.11f, 0.42f + t * 0.74f, 0.78f - t * 0.27f, 0.028f, 0.068f, 0.03f, k > 2 ? GOLD : alu);
+        }
+        box(s * 0.09f, 0.42f, -0.36f, 0.025f, 0.035f, 0.34f, alu);           /* swingarm */
+        box(s * 0.44f, 1.25f, 0.47f, 0.075f, 0.033f, 0.033f, black);         /* grips */
+        box(s * 0.33f, 1.22f, 0.54f, 0.1f, 0.012f, 0.012f, alu);             /* levers */
+        box(s * 0.17f, 0.45f, -0.02f, 0.06f, 0.018f, 0.045f, alu);           /* pegs */
+    }
+    box(0, 1.23f, 0.47f, 0.37f, 0.022f, 0.022f, black);                      /* bars */
+    box(0, 1.265f, 0.47f, 0.14f, 0.028f, 0.03f, blue);
+    box(0, 0.52f, 0.08f, 0.1f, 0.15f, 0.17f, RGB(75,76,88));                 /* engine */
+    box(0, 0.73f, 0.14f, 0.075f, 0.09f, 0.1f, alu);
+    for (int k = 0; k < 4; k++) box(0, 0.66f + k * 0.045f, 0.14f, 0.105f, 0.008f, 0.125f, RGB(120,124,136));
+    box(0, 0.36f, 0.08f, 0.09f, 0.025f, 0.22f, alu);                          /* skid plate */
+    tube(0.12f, 0.6f, 0.22f, 0.04f, 0.14f, 0.5f, -0.08f, 0.045f, 1, RGB(190,140,90));
+    tube(0.15f, 0.55f, -0.1f, 0.05f, 0.15f, 0.82f, -0.55f, 0.055f, 1, alu);  /* pipe and silencer */
+    tube(0.15f, 0.82f, -0.55f, 0.075f, 0.15f, 0.9f, -0.9f, 0.075f, 1, black);
+    box(0, 0.96f, 0.17f, 0.11f, 0.13f, 0.2f, blue);                           /* tank */
+    panel(0.155f, -0.05f, 0.74f, 0.52f, 1.02f, 0.3f, 1.13f, -0.1f, 1.0f, blue);      /* radiator shrouds */
+    panel(0.16f, 0.06f, 0.86f, 0.36f, 1.01f, 0.3f, 1.06f, 0.04f, 0.95f, white);
+    panel(0.125f, -0.62f, 0.9f, -0.12f, 0.66f, -0.05f, 0.97f, -0.55f, 0.99f, white);  /* number plates */
+    panel(0.13f, -0.42f, 0.83f, -0.36f, 0.83f, -0.3f, 0.95f, -0.36f, 0.95f, blue);
+    box(0, 1.06f, -0.18f, 0.085f, 0.04f, 0.42f, black);                        /* long flat seat */
+    box(0, 0.98f, -0.3f, 0.1f, 0.055f, 0.3f, blue);
+    {   float a[3] = {-0.11f, 1.02f, -0.55f}, b[3] = {0.11f, 1.02f, -0.55f}, c[3] = {0.08f, 1.13f, -1.08f}, d[3] = {-0.08f, 1.13f, -1.08f};
+        quad(a, b, c, d, blue);                                                /* kicked-up rear guard */
+        float e[3] = {-0.13f, 0.97f, 0.72f}, f[3] = {0.13f, 0.97f, 0.72f}, g[3] = {0.07f, 0.9f, 1.3f}, h[3] = {-0.07f, 0.9f, 1.3f};
+        float j[3] = {-0.1f, 0.91f, 0.42f}, k[3] = {0.1f, 0.91f, 0.42f};
+        quad(j, k, f, e, shade(blue, 0.9f)); quad(e, f, g, h, shade(blue, 1.15f));   /* high front guard */
+        float p[3] = {-0.14f, 0.98f, 0.64f}, q[3] = {0.14f, 0.98f, 0.64f}, r[3] = {0.1f, 1.22f, 0.56f}, t[3] = {-0.1f, 1.22f, 0.56f};
+        quad(p, q, r, t, white);                                               /* front plate */
+    }
+    box(0, 1.1f, 0.62f, 0.035f, 0.055f, 0.01f, blue);
+}
+/* what the rider sees. drawn in view space */
+static void bikeCockpit(float turn, float shake) {
+    unsigned blue = RGB(25,85,215), black = RGB(24,24,30), alu = RGB(175,180,192), glove = RGB(45,60,110);
+    model(0, 0, 0); oy = 0.1f;
+    box(0, -0.66f + shake, -0.85f, 0.11f, 0.075f, 0.26f, blue);                    /* tank and cap */
+    box(0, -0.575f + shake, -0.8f, 0.035f, 0.015f, 0.035f, black);
+    box(0, -0.66f + shake, -0.55f, 0.075f, 0.06f, 0.14f, black);                   /* seat nose */
+    for (int s = -1; s <= 1; s += 2) {
+        float a[3] = {s * 0.11f, -0.59f + shake, -0.7f}, b[3] = {s * 0.3f, -0.7f + shake, -0.85f}, c[3] = {s * 0.22f, -0.68f + shake, -1.22f}, d[3] = {s * 0.09f, -0.6f + shake, -1.15f};
+        quad(a, b, c, d, shade(blue, s > 0 ? 1.15f : 0.95f));                      /* shrouds */
+        float y = -0.41f + s * turn * 0.6f, z = -0.98f + s * turn;
+        box(s * 0.15f, -0.52f + shake, -1.07f, 0.024f, 0.12f, 0.024f, GOLD);       /* fork tubes */
+        box(s * 0.2f, y + shake, z, 0.2f, 0.017f, 0.017f, black);                  /* bars */
+        box(s * 0.43f, y + shake, z, 0.075f, 0.03f, 0.03f, black);
+        box(s * 0.33f, y + 0.005f + shake, z - 0.085f, 0.11f, 0.01f, 0.01f, alu);  /* levers */
+        box(s * 0.44f, y - 0.004f + shake, z + 0.012f, 0.056f, 0.046f, 0.052f, glove);
+        for (int f = 0; f < 4; f++) box(s * (0.405f + f * 0.025f), y + 0.024f + shake, z - 0.045f, 0.01f, 0.018f, 0.034f, RGB(240,242,248));
+        box(s * 0.53f, y - 0.11f, z + 0.17f, 0.05f, 0.055f, 0.14f, blue);          /* jersey sleeves */
+    }
+    box(0, -0.43f + shake, -1.02f, 0.17f, 0.022f, 0.035f, alu);                    /* top clamp */
+    box(0, -0.375f + shake, -0.99f, 0.11f, 0.032f, 0.026f, blue);                  /* bar pad */
+    float e[3] = {-0.14f, -0.52f + shake, -1.12f}, f[3] = {0.14f, -0.52f + shake, -1.12f}, g[3] = {0.08f, -0.53f + shake, -1.75f}, h[3] = {-0.08f, -0.53f + shake, -1.75f};
+    quad(e, f, g, h, shade(blue, 1.2f));                                           /* front guard */
+    model(0, -1.55f, 0); oy = -1.0f;
+    wheel(0, 0, 0.34f, clockT * 9);
+    oy = 0;
 }
 static void drawCar(int i) {
     if (map == 8 && !isBike[i]) {                                 /* RC buggy */
@@ -384,14 +586,7 @@ static void drawCar(int i) {
         box(0.18f, 0.8f, -0.45f, 0.012f, 0.45f, 0.012f, RGB(200,200,210)); box(0.18f, 1.27f, -0.45f, 0.05f, 0.05f, 0.05f, RGB(255,60,60));
         return;
     }
-    if (isBike[i]) {
-        model(cars[i].x, cars[i].z, cars[i].yaw);
-        for (int k = -1; k <= 1; k += 2) { box(0, 0.38f, k * 0.75f, 0.08f, 0.38f, 0.38f, RGB(28,26,34)); box(0, 0.38f, k * 0.75f, 0.1f, 0.14f, 0.14f, RGB(200,205,215)); }
-        box(0, 0.72f, 0, 0.17f, 0.2f, 0.5f, cars[i].paint); box(0, 0.95f, -0.35f, 0.13f, 0.06f, 0.42f, RGB(30,30,38));
-        box(0, 0.8f, 0.68f, 0.05f, 0.38f, 0.05f, RGB(190,195,205)); box(0, 1.17f, 0.62f, 0.42f, 0.03f, 0.03f, RGB(40,40,48));
-        box(0, 1.0f, 0.82f, 0.14f, 0.15f, 0.04f, cars[i].paint);
-        return;
-    }
+    if (isBike[i]) { drawDirtBike(i); return; }
     unsigned paint = cars[i].paint;
     model(cars[i].x, cars[i].z, cars[i].yaw);
     box(0, 0.6f, 0, 0.98f, 0.28f, 2.05f, paint);
@@ -610,7 +805,34 @@ static void city(void) {
         }
     flat(-14, -100, 0, 250, -0.02f, RGB(215,165,125));              /* beach */
     flat(-250, -100, -14, 250, -0.05f, RGB(40,110,145));            /* ocean */
-    flat(144, -100, 250, 250, -0.02f, RGB(60,45,70));
+    for (int i = 0; i < 100; i++)                                   /* streets carry on beyond the border */
+        for (int j = 0; j < 100; j++) {
+            float x = i * 3, z = -78 + j * 3;
+            if (x < 144 && z >= 0 && z < 144) continue;
+            int v = rand() % 9;
+            flat(x, z, x + 3, z + 3, -0.01f, RGB(52 + v, 43 + v, 70 + v));
+        }
+    for (int k = 0; k < 11; k++)
+        for (float t = -72; t < 216; t += 4) {
+            float line = k * 24 + 4;
+            if (k < 6 && (t < 0 || t >= 144)) flat(line - 0.1f, t, line + 0.1f, t + 2, 0.02f, RGB(255,200,90));
+            if (line > -72 && t >= 144) flat(t, line - 96 - 0.1f + 96, t + 2, line + 0.1f, 0.02f, RGB(255,200,90));
+        }
+    for (int bx = 0; bx < 9; bx++)
+        for (int bz = -3; bz < 9; bz++) {
+            if (bx < 6 && bz >= 0 && bz < 6) continue;
+            float x = bx * 24 + 8, z = bz * 24 + 8, h = 8 + ((bx * 7 + bz * 5 + 40) % 9) * 2.2f;
+            unsigned c = (bx + bz + 8) % 3 == 0 ? RGB(150,90,130) : ((bx + bz + 8) % 3 == 1 ? RGB(90,130,150) : RGB(170,115,110));
+            flat(x, z, x + 16, z + 16, 0.01f, RGB(150,115,135));
+            box(x + 8, h / 2, z + 8, 6, h / 2, 6, c);
+            for (int y = 2; y < h - 1; y += 3) box(x + 8, y, z + 8, 6.04f, 0.6f, 6.04f, (y + bx) % 2 ? RGB(255,215,140) : RGB(60,50,100));
+        }
+    for (int k = 0; k < 6; k++)                                     /* road-closed barriers */
+        for (int u = 0; u < 8; u++) {
+            unsigned c = u & 1 ? RGB(245,245,245) : RGB(230,60,60);
+            float r = k * 24 + u + 0.5f;
+            box(r, 0.55f, 0.15f, 0.48f, 0.55f, 0.15f, c); box(r, 0.55f, 143.85f, 0.48f, 0.55f, 0.15f, c); box(143.85f, 0.55f, r, 0.15f, 0.55f, 0.48f, c);
+        }
     for (int i = 0; i < 9; i++) {                   /* umbrellas and towels */
         float z = 10 + i * 15, x = -5 - (i % 3) * 2;
         box(x, 1.1f, z, 0.05f, 1.1f, 0.05f, RGB(240,240,240));
@@ -651,13 +873,6 @@ static void city(void) {
             }
             palm(x + 8.6f, z + 8.6f); palm(x + 23.4f, z + 23.4f);
                     }
-    model(0, 0, 0);
-    for (int i = 0; i < 14; i++) {                  /* distant skyline */
-        float h = 12 + rand() % 28;
-        box(165 + rand() % 20, h / 2, i * 11, 4, h / 2, 4, RGB(75,45,100));
-        box(i * 11, h / 2, 170, 4, h / 2, 4, RGB(75,45,100));
-        box(i * 11, h / 2, -28, 4, h / 2, 4, RGB(75,45,100));
-    }
 }
 
 static void slab(int x0, int z0, int x1, int z1, float h, unsigned c) {   /* solid + shadow */
@@ -946,52 +1161,6 @@ static void trampolinePark(void) {
     block3(70, 40, 74, 40.2f, 0, 3.4f, RGB(25,25,30)); block3(70.7f, 40.1f, 73.3f, 40.3f, 3.7f, 4.4f, RGB(60,240,130));
     addChest(72, 0.35f, 74); addChest(46, 0, 46); addChest(98, 0, 98);
 }
-static void moonMap(void) {
-    static const float C[10][3] = {{38,40,9},{104,34,13},{112,96,8},{34,104,12},{72,116,6},{58,28,4},{124,62,5},{20,70,5},{90,78,3},{50,78,3}};
-    model(0, 0, 0);
-    for (int i = -20; i < 116; i++)
-        for (int k = -20; k < 116; k++) {
-            float P[4][3], S[4];
-            for (int v = 0; v < 4; v++) {
-                float x = (i + (v == 1 || v == 2)) * 1.5f, z = (k + (v >= 2)) * 1.5f, y = 0, s = 0.86f + 0.07f * sinf(x * 0.21f + sinf(z * 0.13f) * 2) + 0.05f * sinf(z * 0.57f + x * 0.31f);
-                for (int c = 0; c < 10; c++) {
-                    float dx = x - C[c][0], dz = z - C[c][1], d = sqrtf(dx * dx + dz * dz) / C[c][2];
-                    if (d < 1) { s *= 0.55f + 0.4f * d + (dx + dz > 0 ? 0.18f * d : -0.1f); }
-                    else if (d < 1.35f) { float r = 1 - fabsf(d - 1.15f) / 0.2f; if (r > 0) { y += r * 0.25f; s *= 1 + r * 0.3f; } }
-                }
-                if (x < 0 || z < 0 || x > 144 || z > 144) { float out = fmaxf(fmaxf(-x, x - 144), fmaxf(-z, z - 144)); y += out * (0.3f + 0.2f * sinf(x * 0.11f) * sinf(z * 0.09f)); }
-                P[v][0] = x; P[v][1] = y; P[v][2] = z; S[v] = s;
-            }
-            const int o[6] = {0,1,2,0,2,3};
-            for (int v = 0; v < 6; v++) add(P[o[v]][0], P[o[v]][1], P[o[v]][2], shade(RGB(168,166,162), fminf(1.4f, S[o[v]])));
-        }
-    for (int i = 0; i < 90; i++) {                                                  /* boulders */
-        float x = 14 + rand() % 116, z = 14 + rand() % 116, r = 0.25f + rand() % 100 * (i % 9 ? 0.005f : 0.022f);
-        if (fabsf(x - 72) < 12 && fabsf(z - 60) < 14) continue;
-        model(0, 0, 0); blob(x, r * 0.35f, z, r, r * 0.7f, RGB(125,122,118)); shadow(x + r * 0.5f, z + r * 0.3f, r * 1.8f);
-        if (r > 1) solid(x - 1, z - 1, x + 1, z + 1, r);
-    }
-    model(0, 0, 0);                                                                 /* lander */
-    for (int i = 0; i < 8; i++) { float a = i * PI / 4, b = a + PI / 4;
-        float p[4][3] = {{72+cosf(a)*3,1.6f,68+sinf(a)*3}, {72+cosf(b)*3,1.6f,68+sinf(b)*3}, {72+cosf(b)*3,3.6f,68+sinf(b)*3}, {72+cosf(a)*3,3.6f,68+sinf(a)*3}};
-        float t[3] = {72, 3.6f, 68};
-        quad(p[0], p[1], p[2], p[3], shade(RGB(215,165,55), 0.65f + 0.35f * (i & 1))); quad(p[3], p[2], t, t, RGB(150,150,160)); }
-    for (int i = 0; i < 4; i++) { float a = i * PI / 2 + PI / 4, x = 72 + cosf(a) * 4.8f, z = 68 + sinf(a) * 4.8f;
-        tube(x, 0.1f, z, 0.12f, 72 + cosf(a) * 2.8f, 2.8f, 68 + sinf(a) * 2.8f, 0.14f, 1, RGB(190,190,200));
-        tube(x, 0, z, 0.65f, x, 0.18f, z, 0.45f, 1, RGB(215,165,55)); }
-    block3(70.5f, 66.8f, 73.5f, 69.2f, 3.6f, 5.6f, RGB(205,208,216)); block3(71.3f, 66.7f, 72.7f, 66.85f, 4.4f, 5.1f, RGB(30,45,80));
-    for (int k = 0; k < 8; k++) tube(71.5f, 0.3f + k * 0.4f, 63.8f + k * 0.17f, 0.05f, 72.5f, 0.3f + k * 0.4f, 63.8f + k * 0.17f, 0.05f, 1, RGB(200,200,210));
-    tube(73, 5.6f, 68, 0.05f, 74, 6.8f, 68.5f, 0.05f, 1, RGB(200,200,210)); blob(74, 6.9f, 68.5f, 0.9f, 0.25f, RGB(225,228,235));
-    solid(70, 66, 74, 70, 5.6f); shadow(73.5f, 69, 7);
-    tube(62, 0, 62, 0.06f, 62, 4, 62, 0.06f, 1, RGB(210,210,215));                  /* flag */
-    for (int s = 0; s < 6; s++) block3(62.05f, 61.97f, 64.6f, 62.03f, 2.4f + s * 0.25f, 2.65f + s * 0.25f, s & 1 ? RGB(235,235,240) : RGB(190,45,55));
-    block3(86, 60, 90, 63, 0.7f, 1.2f, RGB(190,192,200)); block3(87, 60.8f, 88, 62.2f, 1.2f, 2, RGB(60,62,75)); solid(86, 60, 90, 63, 1.2f);
-    for (int i = 0; i < 4; i++) { float x = 86.4f + (i & 1) * 3.2f, z = 59.8f + (i / 2) * 3.4f; model(0, 0, 0); tube(x, 0.6f, z - 0.25f, 0.6f, x, 0.6f, z + 0.25f, 0.6f, 1, RGB(50,50,58)); }
-    shadow(88.5f, 62, 3.5f);
-    for (int z = 16; z < 62; z++) { float x = 88 - sinf(z * 0.09f) * 6 * (60 - z) / 40.0f; flat(x - 1.6f, z, x - 1.1f, z + 0.6f, 0.04f, RGB(105,102,100)); flat(x + 1.1f, z, x + 1.6f, z + 0.6f, 0.04f, RGB(105,102,100)); }
-    model(0, 0, 0); blob(120, 70, 190, 18, 18, RGB(45,105,200)); blob(112, 76, 176, 7, 5, RGB(70,150,95)); blob(128, 63, 175, 6, 4, RGB(230,238,250));
-    addChest(72, 0, 74); addChest(40, 0.1f, 90); addChest(104, 0.1f, 40);
-}
 static void catMap(void) {                               /* a giant's living room at night */
     lampN = 0;
     light(46, 46, 26, RGB(255,170,80)); light(98, 46, 22, RGB(230,150,90)); light(72, 101, 28, RGB(255,110,40));
@@ -1056,42 +1225,183 @@ static void field(unsigned a, unsigned b, float amb, unsigned edge, float h) {  
         K(29.5f, u, 30, u + 1.8f, 0, h, edge); K(114, u, 114.5f, u + 1.8f, 0, h, edge); }
     solid(29, 29, 115, 30, 9); solid(29, 114, 115, 115, 9); solid(29, 30, 30, 114, 9); solid(114, 30, 115, 114, 9);
 }
-static void spaceStation(void) {
-    grid(RGB(150,170,200), 0); room(RGB(100,110,130), RGB(150,160,178), 0, 0.35f);
-    for (int s = 0; s < 2; s++) { float x = s ? 103.8f : 40.2f;                     /* big windows to space */
-        for (int z = 46; z < 98; z += 13) { K(x - 0.1f, z, x + 0.1f, z + 10, 1.5f, 6.5f, RGB(8,10,28));
-            for (int k = 0; k < 18; k++) K(x - 0.13f, z + k * 37 % 97 * 0.1f, x + 0.13f, z + k * 37 % 97 * 0.1f + 0.08f, 1.8f + k * 29 % 44 * 0.1f, 1.88f + k * 29 % 44 * 0.1f, RGB(255,255,255));
-            K(x - 0.2f, z - 0.3f, x + 0.2f, z + 10.3f, 1.2f, 1.5f, RGB(215,220,232)); K(x - 0.2f, z - 0.3f, x + 0.2f, z + 10.3f, 6.5f, 6.8f, RGB(215,220,232)); } }
-    S(68, 68, 76, 76, 1, RGB(70,80,100)); model(0, 0, 0); T(72,1,72, 72,8,72, 1.2f, RGB(80,230,255)); O(72,4.5f,72, 2, RGB(170,250,255)); glowPool(72, 72, 12, RGBA(40,200,255,80));
-    for (int i = 0; i < 4; i++) { int x = i & 1 ? 88 : 50, z = i & 2 ? 86 : 56; S(x, z, x + 6, z + 2, 1.2f, RGB(55,62,82));
-        for (int k = 0; k < 3; k++) K(x + 0.4f + k * 1.9f, z + 0.9f, x + 1.8f + k * 1.9f, z + 1.1f, 1.3f, 2.3f, k & 1 ? RGB(90,255,160) : RGB(80,180,255)); }
-    for (int x = 42; x < 104; x += 3) { model(0, 0, 0); T(x,8.6f,42, x + 3,8.6f,42, 0.3f, RGB(200,130,60)); K(x, 94, x + 1.5f, 95, 0.02f, 0.05f, RGB(240,195,40)); }
-    addChest(72, 0, 92); addChest(44, 0, 44); addChest(99, 0, 72);
-}
-static void aquarium(void) {
-    for (int i = 0; i < 4; i++) { light(43, 50 + i * 16, 14, RGB(40,170,220)); light(101, 50 + i * 16, 14, RGB(40,150,230)); }
-    light(72, 72, 30, RGB(60,100,140)); room(RGB(40,60,85), RGB(25,45,75), 0, 0.3f);
-    for (int s = 0; s < 2; s++) for (int t = 0; t < 4; t++) { int x = s ? 96 : 40, z = 46 + t * 14; float f = s ? 95.9f : 48.1f;
-        S(x, z, x + 8, z + 11, 0.8f, RGB(28,30,40)); solid(x, z, x + 8, z + 11, 6); K(x, z, x + 8, z + 11, 6, 6.6f, RGB(28,30,40));
-        K(f - (s ? -0.3f : 0.3f) - 0.05f, z, f - (s ? -0.3f : 0.3f) + 0.05f, z + 11, 0.8f, 6, RGB(25,120,175));
+static void ball(float x, float y, float z, float r, unsigned c);
+static void iceRink(void) {
+    lampN = 0;
+    for (int i = 0; i < 9; i++) light(52 + i % 3 * 20, 52 + i / 3 * 20, 19, RGB(150,170,200));
+    room(RGB(200,228,245), RGB(60,80,125), 0, 0.55f);
+    model(0, 0, 0);
+    for (int i = 0; i < 240; i++) { float x = 45 + i * 47 % 530 * 0.1f, z = 45 + i * 89 % 530 * 0.1f; flat(x, z, x + 0.6f + i % 4 * 0.4f, z + 0.03f, 0.015f, RGB(240,250,255)); }
+    flat(44, 71.6f, 100, 72.4f, 0.02f, RGB(215,50,60)); flat(44, 57, 100, 57.5f, 0.02f, RGB(40,100,210)); flat(44, 86.5f, 100, 87, 0.02f, RGB(40,100,210));
+    for (int k = 0; k < 64; k++) { float a = k * PI / 32; block3(72 + cosf(a) * 8, 72 + sinf(a) * 8, 72.4f + cosf(a) * 8, 72.4f + sinf(a) * 8, 0.01f, 0.03f, RGB(40,100,210)); }
+    for (int e = 0; e < 2; e++) { float z = e ? 97 : 47, b = e ? 98.5f : 45.5f;
         model(0, 0, 0);
-        for (int k = 0; k < 9; k++) { float w = z + 0.8f + k * 1.15f; blob(f, 1, w, 0.15f, 0.3f, RGB(150,130,110)); T(f,1,w, f,2 + k % 4 * 0.6f,w + 0.3f, 0.07f, RGB(45,165,95));
-            float y = 2.2f + k * 17 % 33 * 0.1f; blob(f, y, w, 0.12f, 0.22f, hue[(k + t) % 3]); T(f,y,w - 0.2f, f,y,w - 0.5f, 0.06f, hue[(k + t) % 3]); } }
-    for (int i = 0; i < 2; i++) { int z = i ? 92 : 68; S(66, z, 78, z + 4, 0.6f, RGB(60,70,90)); model(0, 0, 0);
-        for (int k = 0; k < 14; k++) { float x = 66.5f + k * 0.8f; blob(x, 0.8f, z + 2, 0.6f, 0.4f, RGB(95,100,110)); T(x,1,z + 2, x + sinf(k) * 0.6f,2 + k % 3 * 0.5f,z + 2, 0.12f, hue[k % 5]); } }
-    model(0, 0, 0); blob(72,7,76, 1.6f, 0.9f, RGB(90,125,155)); blob(76,7,76, 2.6f, 1.3f, RGB(100,135,165)); T(70.5f,7,76, 69,8.6f,76, 0.2f, RGB(80,110,140)); T(76,8,76, 75,9.4f,76, 0.3f, RGB(80,110,140));
-    addChest(72, 0, 84); addChest(56, 0, 44); addChest(88, 0, 100);
+        for (int k = 0; k < 2; k++) tube(69 + k * 6, 0, z, 0.15f, 69 + k * 6, 2.4f, z, 0.15f, 1, RGB(230,50,50));
+        tube(69, 2.4f, z, 0.15f, 75, 2.4f, z, 0.15f, 1, RGB(230,50,50));
+        for (int k = 0; k <= 8; k++) tube(69 + k * 0.75f, 2.4f, z, 0.02f, 69 + k * 0.75f, 0, b, 0.02f, 1, RGB(240,240,245)); }
+    for (int u = 43; u < 101; u += 2) for (int e = 0; e < 2; e++) { float w = e ? 100.5f : 43;
+        block3(u, w, u + 1.9f, w + 0.5f, 0, 1.1f, RGB(240,244,250)); block3(w, u, w + 0.5f, u + 1.9f, 0, 1.1f, RGB(240,244,250));
+        block3(u, w - 0.01f, u + 1.9f, w + 0.51f, 1.1f, 1.25f, RGB(230,170,30)); block3(w - 0.01f, u, w + 0.51f, u + 1.9f, 1.1f, 1.25f, RGB(230,170,30)); }
+    solid(43, 43, 101, 44, 1.2f); solid(43, 100, 101, 101, 1.2f); solid(43, 44, 44, 100, 1.2f); solid(100, 44, 101, 100, 1.2f);
+    addChest(72, 0, 66); addChest(48, 0, 48); addChest(96, 0, 96);
+}
+/* ---------- Vice Pinball: an original sunset table. Screen left is +x ---------- */
+typedef struct { float x, z, vx, vz, held; int on; } PBall;
+static PBall pb[3];
+static float flipA[2], charge, flash_[3], sling, saveT, nudgeT, tiltHeat, msgT, spinV, spinA, camZ = 58;
+static int saveArmed, pscore, hiscore, balls, targets, mult, lanes, sets, lit_, tilted, jack;
+static const char *msg = "";
+static const float SEG[11][4] = {{60,37,60,78},{60,78,66,84},{66,84,78,84},{78,84,84,78},{84,78,84,40},{62,39,62,68},
+    {62,52,64,45.6f},{84,52,80,45.6f},{60,39,62,39},{66,58,67.5f,51},{78,58,76.5f,51}};      /* last two are slingshots */
+static const float BUMP[3][2] = {{68,71},{76,71},{72,64.5f}};
+static const float LANE[3][2] = {{79,77},{72,81},{65,77}};
+#define SCOOPX 81.2f
+#define SCOOPZ 66
+static void say(const char *m) { msg = m; msgT = 2.2f; }
+static void serve(void) { pb[0] = (PBall){61, 40, 0, 0, 0, 1}; charge = 0; }
+static void pinReset(void) {
+    memset(pb, 0, sizeof(pb)); pscore = 0; balls = 3; targets = lanes = sets = lit_ = tilted = jack = 0; mult = 1;
+    saveT = 0; saveArmed = 1; tiltHeat = 0; serve(); say("HOLD CROSS TO LAUNCH");
+}
+static int bounce(PBall *b, float ax, float az, float cx, float cz, float r, float e, float kick) {
+    float dx = cx - ax, dz = cz - az, t = ((b->x - ax) * dx + (b->z - az) * dz) / (dx * dx + dz * dz + 1e-6f);
+    t = fminf(1, fmaxf(0, t));
+    float nx = b->x - ax - dx * t, nz = b->z - az - dz * t, d = sqrtf(nx * nx + nz * nz);
+    if (d >= r || d < 1e-4f) return 0;
+    nx /= d; nz /= d; b->x = ax + dx * t + nx * r; b->z = az + dz * t + nz * r;
+    float vn = b->vx * nx + b->vz * nz;
+    if (vn < 0) { b->vx -= (1 + e) * vn * nx; b->vz -= (1 + e) * vn * nz; }
+    b->vx += nx * kick; b->vz += nz * kick;
+    return 1;
+}
+static void points(int v) { pscore += v * mult; if (pscore > hiscore) hiscore = pscore; }
+static void multiball(void) {
+    for (int i = 0, k = 0; i < 3; i++) if (!pb[i].on) { pb[i] = (PBall){SCOOPX - 2 - k * 2, SCOOPZ + k, -16.0f - k * 7, 10, 0, 1}; k++; }
+    jack = 1; lit_ = 0; saveT = 10; say("MULTIBALL"); play(S_BOOM);
+}
+static void pinUpdate(unsigned held, unsigned hit, float dt) {
+    msgT -= dt;
+    if (balls <= 0) { if (hit & SCE_CTRL_CROSS) pinReset(); return; }
+    int in[2] = {!tilted && (held & SCE_CTRL_LTRIGGER) != 0, !tilted && (held & SCE_CTRL_RTRIGGER) != 0};
+    if ((hit & (SCE_CTRL_LTRIGGER | SCE_CTRL_RTRIGGER)) && !tilted) play(S_CLICK);
+    tiltHeat = fmaxf(0, tiltHeat - dt * 0.5f); nudgeT -= dt;
+    if ((hit & (SCE_CTRL_LEFT | SCE_CTRL_RIGHT | SCE_CTRL_UP)) && !tilted) {      /* nudge the cabinet */
+        for (int i = 0; i < 3; i++) if (pb[i].on) { pb[i].vx += hit & SCE_CTRL_LEFT ? 7 : (hit & SCE_CTRL_RIGHT ? -7 : 0); pb[i].vz += hit & SCE_CTRL_UP ? 7 : 2; }
+        nudgeT = 0.15f; play(S_RELOAD);
+        if ((tiltHeat += 1) > 3) { tilted = 1; say("TILT"); play(S_HURT); }
+        else if (tiltHeat > 2) say("CAREFUL");
+    }
+    for (int i = 0; i < 3; i++) flash_[i] -= dt;
+    sling -= dt; saveT -= dt; spinA += spinV * dt; spinV *= 1 - dt * 1.4f;
+    {   /* plunger: any ball sat in the lane. with others still in play it fires itself */
+        int live = pb[0].on + pb[1].on + pb[2].on, waiting = 0;
+        for (int i = 0; i < 3; i++) {
+            if (!pb[i].on || pb[i].held > 0 || pb[i].x >= 62 || pb[i].z >= 41.5f || fabsf(pb[i].vz) >= 6) continue;
+            if (live > 1) { pb[i].vz = 47; play(S_BOOM); }
+            else if (held & SCE_CTRL_CROSS) { charge = fminf(1, charge + dt * 0.9f); waiting = 1; }
+            else if (charge > 0) { pb[i].vz = 34 + charge * 18; charge = 0; if (saveArmed) { saveT = 8; saveArmed = 0; } play(S_BOOM); }
+            else waiting = 1;
+        }
+        if (!waiting) charge = 0;
+    }
+    float h = dt / 8;
+    for (int step = 0; step < 8; step++) {
+        for (int f = 0; f < 2; f++) flipA[f] = fminf(0.5f, fmaxf(-0.5f, flipA[f] + (in[f] ? 13 : -9) * h));
+        for (int q = 0; q < 3; q++) {
+            PBall *b = &pb[q];
+            if (!b->on) continue;
+            if (b->held > 0) {                                                        /* sat in the scoop */
+                if ((b->held -= h) <= 0) { b->vx = -22; b->vz = -6; b->x = SCOOPX - 2.2f; play(S_BOOM); }
+                continue;
+            }
+            b->vz -= 22 * h; b->x += b->vx * h; b->z += b->vz * h;
+            for (int i = 0; i < 9; i++) bounce(b, SEG[i][0], SEG[i][1], SEG[i][2], SEG[i][3], 0.7f, 0.45f, 0);
+            for (int i = 9; i < 11; i++) if (bounce(b, SEG[i][0], SEG[i][1], SEG[i][2], SEG[i][3], 0.75f, 0.4f, 9)) { sling = 0.15f; points(10); play(S_CLICK); }
+            for (int i = 0; i < 3; i++) if (bounce(b, BUMP[i][0], BUMP[i][1], BUMP[i][0], BUMP[i][1], 2.5f, 0.5f, 14)) { flash_[i] = 0.15f; points(100); play(S_DING); }
+            for (int i = 0; i < 5; i++) if (!(targets >> i & 1) && bounce(b, 66.5f + i * 2.2f, 78, 67.7f + i * 2.2f, 78, 0.9f, 0.6f, 3)) {
+                targets |= 1 << i; points(500); play(S_GULP);
+                if (targets == 31) { targets = 0; sets++; points(5000); lit_ = 1; say("MULTIBALL LIT"); play(S_DING); }
+            }
+            for (int i = 0; i < 3; i++) if (!(lanes >> i & 1) && fabsf(b->x - LANE[i][0]) < 1.8f && fabsf(b->z - LANE[i][1]) < 1.2f) {
+                lanes |= 1 << i; points(1000); play(S_CLICK);
+                if (lanes == 7) { lanes = 0; if (mult < 8) mult++; say("MULTIPLIER UP"); play(S_DING); }
+            }
+            if (fabsf(b->x - 64.2f) < 1.6f && fabsf(b->z - 64) < 0.8f) { if (fabsf(spinV) < 4) play(S_CLICK); spinV = b->vz * 2; points(5); }
+            float sx = b->x - SCOOPX, sz = b->z - SCOOPZ;
+            if (sx * sx + sz * sz < 2.6f && b->vx * b->vx + b->vz * b->vz < 1400) {
+                b->held = 1.2f; b->x = SCOOPX; b->z = SCOOPZ; b->vx = b->vz = 0; play(S_GULP);
+                if (lit_) multiball();
+                else if (jack) { points(25000); say("JACKPOT"); }
+                else { points(2000); say("SCOOP"); }
+            }
+            for (int f = 0; f < 2; f++) {                                     /* 0 = left flipper */
+                float px_ = f ? 64 : 80, dir = f ? 1 : -1, tx = px_ + dir * cosf(flipA[f]) * 6.4f, tz = 45 + sinf(flipA[f]) * 6.4f;
+                float along = fminf(1, fabsf(b->x - px_) / 6.4f);
+                bounce(b, px_, 45, tx, tz, 1.15f, 0.25f, in[f] && flipA[f] < 0.49f ? 6 + 26 * along : 0);
+            }
+            for (int o = q + 1; o < 3; o++) if (pb[o].on && pb[o].held <= 0) {
+                float dx = pb[o].x - b->x, dz = pb[o].z - b->z, d = sqrtf(dx * dx + dz * dz);
+                if (d < 1.4f && d > 0.01f) { dx /= d; dz /= d; float push = (b->vx - pb[o].vx) * dx + (b->vz - pb[o].vz) * dz;
+                    if (push > 0) { b->vx -= push * dx; b->vz -= push * dz; pb[o].vx += push * dx; pb[o].vz += push * dz; } }
+            }
+            float sp = sqrtf(b->vx * b->vx + b->vz * b->vz);
+            if (sp > 55) { b->vx *= 55 / sp; b->vz *= 55 / sp; }
+            if (b->z < 36) {
+                b->on = 0;
+                int left_ = pb[0].on + pb[1].on + pb[2].on;
+                if (left_ == 1) jack = 0;
+                if (saveT > 0 && !tilted && left_ == 0) { serve(); say("BALL SAVED"); saveT = 0; play(S_DING); }
+                else if (left_ == 0) { balls--; tilted = 0; tiltHeat = 0; jack = 0; mult = 1; play(S_HURT); if (balls > 0) { serve(); saveArmed = 1; say("NEXT BALL"); } }
+            }
+        }
+    }
+    float follow = 58;
+    for (int i = 0; i < 3; i++) if (pb[i].on) { follow = 58 + (pb[i].z - 58) * 0.18f; break; }
+    camZ += (follow - camZ) * fminf(1, dt * 3);
+}
+static void pinDraw(float t) {
+    model(0, 0, 0);
+    for (int i = 0; i < 3; i++) if (pb[i].on) ball(pb[i].x, 0.75f, pb[i].z, 0.7f, RGB(225,232,245));
+    for (int f = 0; f < 2; f++) { float px_ = f ? 64 : 80, dir = f ? 1 : -1;
+        tube(px_, 0.6f, 45, 0.75f, px_ + dir * cosf(flipA[f]) * 6.4f, 0.6f, 45 + sinf(flipA[f]) * 6.4f, 0.4f, 1, RGB(245,60,80)); }
+    for (int i = 0; i < 3; i++) { float x = BUMP[i][0], z = BUMP[i][1]; int on = flash_[i] > 0;
+        tube(x, 0, z, 1.3f, x, 1.6f, z, 1.3f, 1, RGB(230,232,240));
+        tube(x, 1.6f, z, on ? 2.1f : 1.8f, x, 2.1f, z, on ? 2.1f : 1.8f, 1, on ? RGB(255,255,220) : RGB(255,140,30));
+        flat(x - 0.9f, z - 0.9f, x + 0.9f, z + 0.9f, 2.14f, on ? RGB(255,255,255) : RGB(200,40,120)); }
+    for (int i = 0; i < 5; i++) if (!(targets >> i & 1)) block3(66.5f + i * 2.2f, 77.8f, 67.7f + i * 2.2f, 78.2f, 0, 1.4f, RGB(60,230,255));
+    for (int i = 9; i < 11; i++) tube(SEG[i][0], 0.7f, SEG[i][1], 0.3f, SEG[i][2], 0.7f, SEG[i][3], 0.3f, 1, sling > 0 ? RGB(255,255,200) : RGB(90,255,140));
+    model(0, 0, 0);
+    for (int i = 0; i < 3; i++) flat(LANE[i][0] - 1.2f, LANE[i][1] - 0.8f, LANE[i][0] + 1.2f, LANE[i][1] + 0.8f, 0.06f, lanes >> i & 1 ? RGB(255,240,90) : RGB(90,60,130));
+    int blink = (int)(t * 5) & 1;
+    for (int i = 0; i < 12; i++) { float a = i * PI / 6, b = a + PI / 6;
+        float p[3] = {SCOOPX, 0.07f, SCOOPZ}, q[3] = {SCOOPX + cosf(a) * 1.8f, 0.07f, SCOOPZ + sinf(a) * 1.8f}, r[3] = {SCOOPX + cosf(b) * 1.8f, 0.07f, SCOOPZ + sinf(b) * 1.8f};
+        quad(p, q, r, r, (lit_ || jack) && blink ? RGB(255,80,200) : RGB(20,10,30)); }
+    box(64.2f, 1.1f, 64, 1.3f, fabsf(cosf(spinA)) * 0.8f + 0.05f, fabsf(sinf(spinA)) * 0.5f + 0.06f, RGB(255,210,60));
+    if (saveT > 0 && blink) flat(70.5f, 41, 73.5f, 43, 0.05f, RGB(120,255,160));
+    block3(60.3f, 37, 61.7f, 39 - charge * 1.5f, 0, 1, RGB(250,200,40));
 }
 static void pinball(void) {
-    grid(RGB(130,60,170), 0); room(RGB(45,25,75), RGB(30,18,55), 0, 0.45f);
-    for (int i = 0; i < 7; i++) { float x = i == 6 ? 72 : 52 + i % 3 * 20, z = i == 6 ? 72 : 62 + i / 3 * 24; unsigned c = hue[i % 5];
-        solid(x - 2, z - 2, x + 2, z + 2, 2); model(0, 0, 0); T(x,0,z, x,0.5f,z, 2.6f, RGB(220,225,235)); T(x,0.5f,z, x,2,z, 1.6f, RGB(240,240,245)); T(x,2,z, x,2.6f,z, 2.4f, c); O(x,2.8f,z, 0.8f, RGB(255,250,200)); glowPool(x, z, 6, (c & 0xFFFFFF) | 0x60000000); }
-    for (int s = -1; s <= 1; s += 2) { model(0, 0, 0);
-        for (int k = 0; k < 12; k++) { T(72 + s * (3 + k),0.6f,95 - k * 0.45f, 72 + s * (4 + k),0.6f,94.55f - k * 0.45f, 0.9f - k * 0.04f, RGB(240,70,90)); T(72 + s * 30,3,45 + k * 4, 72 + s * 30,3,49 + k * 4, 0.25f, RGB(120,230,255)); T(72 + s * 30,0,45 + k * 4, 72 + s * 30,3,45 + k * 4, 0.12f, RGB(180,185,200)); } }
-    for (int k = 0; k < 60; k++) { float a = k * PI / 30; K(72 + cosf(a) * 14, 72 + sinf(a) * 14, 72.6f + cosf(a) * 14, 72.6f + sinf(a) * 14, 0.02f, 0.06f, hue[k % 5]); }
-    for (int k = 0; k < 24; k++) K(44 + k * 2.4f, 103.7f, 45.6f + k * 2.4f, 104, 4, 5.6f, k & 1 ? RGB(255,210,60) : RGB(255,60,150));
-    model(0, 0, 0); O(84,1.2f,80, 1.2f, RGB(215,222,235));
-    addChest(72, 0, 100); addChest(44, 0, 44); addChest(99, 0, 99);
+    model(0, 0, 0);
+    flat(0, 0, 144, 144, -4, RGB(16,10,30));
+    for (int x = 60; x < 84; x += 2) for (int z = 36; z < 84; z += 2) {
+        float k = (z - 36) / 48.0f;
+        flat(x, z, x + 2, z + 2, 0, shade(RGB(60 + k * 150, 25 + k * 40, 120 - k * 20), 0.85f + ((x + z) & 2) * 0.06f));
+    }
+    for (int k = 0; k < 9; k++) {                                              /* striped setting sun */
+        float z = 55 + k * 1.3f, w = sqrtf(fmaxf(0, 1 - (k * 1.3f - 3) * (k * 1.3f - 3) / 70)) * 8;
+        flat(72 - w, z, 72 + w, z + 0.9f, 0.02f, RGB(255, 90 + k * 18, 120 - k * 9));
+    }
+    for (int s = -1; s <= 1; s += 2) {                                          /* palm art */
+        float x = 72 + s * 8.5f;
+        flat(x - 0.25f, 53, x + 0.25f, 61, 0.03f, RGB(30,12,45));
+        for (int i = 0; i < 6; i++) { float a = i * PI / 3, p[3] = {x, 0.035f, 61}, q[3] = {x + cosf(a) * 3, 0.035f, 61 + sinf(a) * 2}, r[3] = {x + cosf(a + 0.35f) * 2.2f, 0.035f, 61 + sinf(a + 0.35f) * 1.6f}; quad(p, q, r, r, RGB(30,12,45)); }
+    }
+    for (int k = 0; k < 5; k++) flat(71.3f, 46 + k * 1.8f, 72.7f, 47 + k * 1.8f, 0.03f, RGB(80,230,255));
+    for (int i = 0; i < 9; i++) { tube(SEG[i][0], 0.8f, SEG[i][1], 0.35f, SEG[i][2], 0.8f, SEG[i][3], 0.35f, 1, RGB(200,208,225)); tube(SEG[i][0], 0, SEG[i][1], 0.4f, SEG[i][0], 1.2f, SEG[i][1], 0.4f, 1, RGB(120,128,150)); }
+    block3(59, 36, 59.6f, 85, -4, 1.4f, RGB(150,35,70)); block3(84.4f, 36, 85, 85, -4, 1.4f, RGB(150,35,70)); block3(59, 85, 85, 86, -4, 7, RGB(35,20,65));
+    for (int k = 0; k < 40; k++) block3(60 + k % 20 * 1.2f, 84.9f, 60.6f + k % 20 * 1.2f, 85, 1.2f + k / 20 * 4.6f, 1.7f + k / 20 * 4.6f, k % 3 ? RGB(255,210,60) : RGB(255,60,150));
+    sign3d(72, 2.4f, 84.8f, 0, 0.5f, "VICE PINBALL", RGB(90,240,255));
+    pinReset();
 }
 static void rollerRink(void) {
     for (int i = 0; i < 9; i++) light(52 + i % 3 * 20, 52 + i / 3 * 20, 17, hue[i % 5]);
@@ -1116,20 +1426,6 @@ static void toyStore(void) {
     for (int i = 0; i < 12; i++) K(44 + i % 4 * 0.6f, 90 + i / 4 * 1.2f, 45 + i % 4 * 0.6f, 91 + i / 4 * 1.2f, 0, 1 + i % 3 * 0.3f, hue[i % 5]);
     addChest(72, 0, 70); addChest(44, 0, 44); addChest(99, 0, 99);
 }
-static void musicFest(void) {
-    light(72, 100, 34, RGB(255,60,170)); light(52, 80, 22, RGB(50,180,255)); light(92, 80, 22, RGB(255,170,50)); light(72, 50, 24, RGB(150,130,110));
-    field(RGB(75,105,60), RGB(105,85,60), 0.35f, RGB(150,155,170), 1.2f);
-    S(54, 100, 90, 110, 1.4f, RGB(40,38,50)); K(54, 109, 90, 110, 1.4f, 10, RGB(20,18,30));
-    for (int k = 0; k < 20; k++) K(58 + k * 1.4f, 108.8f, 59 + k * 1.4f, 109, 4, 5 + k * 7 % 11 * 0.3f, hue[k % 5]);
-    for (int s = 0; s < 2; s++) { int x = s ? 90 : 50; S(x, 98, x + 4, 102, 6, RGB(22,22,28)); model(0, 0, 0);
-        for (int k = 0; k < 4; k++) blob(x + 2, 0.9f + k * 1.4f, 97.9f, 1.2f, 0.55f, RGB(90,95,105)); T(x + 2,6,100, x + 2,11,100, 0.2f, RGB(170,175,190)); }
-    model(0, 0, 0); T(52,11,100, 92,11,100, 0.25f, RGB(170,175,190));
-    for (int k = 0; k < 9; k++) { float x = 56 + k * 4; O(x,10.4f,100, 0.45f, hue[k % 5]); T(x,10.4f,100, x + (k - 4),1.5f,103, 0.05f, hue[k % 5]); }
-    for (int i = 0; i < 4; i++) { int x = i & 1 ? 100 : 36, z = i & 2 ? 70 : 40; S(x, z, x + 8, z + 5, 1.1f, RGB(130,90,60));
-        K(x, z, x + 0.3f, z + 0.3f, 0, 3.4f, RGB(220,220,220)); K(x + 7.7f, z, x + 8, z + 0.3f, 0, 3.4f, RGB(220,220,220));
-        for (int k = 0; k < 8; k++) K(x + k, z - 0.5f, x + k + 1, z + 5.5f, 3.4f, 3.7f, k & 1 ? RGB(245,240,230) : hue[i]); shadow(x + 4, z + 3, 6); }
-    addChest(72, 1.4f, 104); addChest(34, 0, 108); addChest(108, 0, 34);
-}
 static void candyLand(void) {
     field(RGB(255,185,210), RGB(190,240,215), 1, RGB(255,250,245), 1.5f);
     for (int z = -20; z < 164; z++) { float x = 92 + sinf(z * 0.07f) * 9; model(0, 0, 0); flat(x - 3.4f, z, x + 3.4f, z + 1, 0.03f, RGB(150,90,50)); flat(x - 2.6f, z, x + 2.6f, z + 1, 0.04f, RGB(95,52,28)); }
@@ -1143,60 +1439,420 @@ static void candyLand(void) {
     K(70, 99.8f, 74, 100, 0, 3.4f, RGB(100,55,30)); for (int k = 0; k < 9; k++) { model(0, 0, 0); O(64.5f + k * 1.9f, 5.8f, 99.7f, 0.45f, hue[k % 5]); }
     addChest(72, 0, 76); addChest(34, 0, 110); addChest(110, 0, 34);
 }
-static void baggageClaim(void) {
-    grid(RGB(175,185,195), 0); room(RGB(150,152,160), RGB(185,190,200), 0, 0.4f);
-    for (int b = 0; b < 2; b++) { int x = b ? 82 : 52; S(x, 62, x + 10, 92, 0.8f, RGB(175,180,192)); K(x + 0.6f, 62.6f, x + 9.4f, 91.4f, 0.8f, 0.86f, RGB(35,36,42)); S(x + 3, 68, x + 7, 86, 1.8f, RGB(150,156,170));
-        for (int z = 63; z < 92; z++) K(x + 0.6f, z, x + 9.4f, z + 0.08f, 0.86f, 0.88f, RGB(75,78,88));
-        for (int k = 0; k < 14; k++) { float u = k < 7 ? x + 1.6f : x + 8.4f, w = 65 + k % 7 * 4; unsigned c = hue[(k + b) % 5];
-            K(u - 0.7f, w - 0.9f, u + 0.7f, w + 0.9f, 0.88f, 1.4f + k % 3 * 0.25f, c); K(u - 0.72f, w - 0.3f, u + 0.72f, w - 0.1f, 0.9f, 1.42f + k % 3 * 0.25f, shade(c, 0.6f)); K(u - 0.1f, w - 0.35f, u + 0.1f, w + 0.35f, 1.4f + k % 3 * 0.25f, 1.6f + k % 3 * 0.25f, RGB(30,30,35)); }
-        K(x + 2, 76.8f, x + 8, 77.2f, 5, 6.8f, RGB(25,40,80)); for (int k = 0; k < 5; k++) K(x + 2.6f + k, 76.7f, x + 3.2f + k, 77.3f, 5.6f, 6.2f, RGB(255,205,50)); }
-    for (int z = 48; z < 100; z += 16) for (int x = 44; x < 104; x += 56) { S(x, z, x + 1, z + 1, 10, RGB(215,218,225)); }
-    for (int k = 0; k < 4; k++) { float x = 62 + k * 6; model(0, 0, 0); T(x,0.3f,48, x + 2,0.3f,48, 0.08f, RGB(190,195,205)); T(x,0.3f,48, x,1.2f,47.4f, 0.06f, RGB(190,195,205)); K(x + 0.3f, 47.6f, x + 1.7f, 48.4f, 0.4f, 1, hue[k]); }
-    addChest(72, 0, 77); addChest(44, 0, 100); addChest(99, 0, 44);
+/* ---------- Shared bits for the newer maps ---------- */
+static float forgeX = -100, forgeZ;          /* weapon upgrade machine */
+static float lava[24][4];
+static int lavaN, ownStart;
+static float trainT, trainX = -999;
+static void startAt(float x, float z) { startX = x; startZ = z; ownStart = 1; }
+static const char *fontKeys = "0123456789ACDEGLMOPRSTVWFIQUN<>BHJKXYZ";
+static const int fontBits[] = {075557,026227,071747,071717,055711,074717,074757,071111,075757,075717,
+    025755,034443,065556,074747,034553,044447,057755,025552,065644,065655,034216,072222,055552,055775,074744,072227,025563,055557,065555,012421,042124,065656,055755,011152,055655,055255,055222,071247};
+/* 3D lettering. face: which way the reader is looking: 0 +z, 1 -z, 2 +x, 3 -x */
+static void sign3d(float x, float y, float z, int face, float s, const char *t, unsigned c) {
+    float dx = face == 0 ? -1 : (face == 1 ? 1 : 0), dz = face == 2 ? 1 : (face == 3 ? -1 : 0);
+    float u = -((int)strlen(t) * 4 - 1) * s / 2;
+    model(0, 0, 0);
+    for (; *t; t++, u += 4 * s) {
+        const char *k = strchr(fontKeys, *t);
+        if (!k) continue;
+        for (int i = 0; i < 15; i++)
+            if (fontBits[k - fontKeys] >> (14 - i) & 1) {
+                float a = u + (i % 3 + 0.5f) * s;
+                box(x + dx * a, y + (2 - i / 3) * s, z + dz * a, dx ? s / 2 : 0.03f, s / 2, dz ? s / 2 : 0.03f, c);
+            }
+    }
 }
-static void laundromat(void) {
-    grid(RGB(170,190,190), 0); room(RGB(185,215,205), RGB(215,205,180), 0, 0.4f);
-    for (int r = 0; r < 4; r++) for (int i = 0; i < 9; i++) { int x = r < 2 ? (r ? 101 : 40) : 52 + i * 3 + (i > 4 ? 14 : 0), z = r < 2 ? 56 + i * 4 : (r == 2 ? 72 : 101);
-        float fx = r == 0 ? 43.05f : r == 1 ? 100.95f : x + 1.5f, fz = r < 2 ? z + 1.5f : z - 0.05f, dx = r < 2, dz = !dx;
-        S(x, z, x + 3, z + 3, 2.2f, RGB(232,235,240));
-        for (int k = 0; k < 16; k++) { float a = k * PI / 8, b = a + PI / 8; model(0, 0, 0);
-            T(fx + dz * cosf(a) * 0.85f,1.1f + sinf(a) * 0.85f,fz + dx * cosf(a) * 0.85f, fx + dz * cosf(b) * 0.85f,1.1f + sinf(b) * 0.85f,fz + dx * cosf(b) * 0.85f, 0.12f, RGB(130,140,155)); }
-        blob(fx, 1.1f, fz, dx ? 0.08f : 0.72f, 0.72f, i % 3 ? RGB(60,110,165) : hue[r]);
-        K(fx - 0.05f - dz * 1.2f, fz - 0.05f - dx * 1.2f, fx + 0.05f + dz * 1.2f, fz + 0.05f + dx * 1.2f, 2, 2.15f, RGB(70,190,185)); }
-    for (int i = 0; i < 3; i++) { int x = 54 + i * 14; S(x, 86, x + 8, 89, 1, RGB(200,165,110));
-        for (int k = 0; k < 5; k++) K(x + 0.6f + k * 1.5f, 86.8f, x + 1.7f + k * 1.5f, 88.2f, 1, 1.25f + k % 2 * 0.25f, hue[(i + k) % 5]); }
-    for (int k = 0; k < 14; k++) K(46 + k * 3.8f, 103.7f, 47.4f + k * 3.8f, 104, 4, 6, hue[k % 5]);
-    addChest(72, 0, 80); addChest(46, 0, 46); addChest(98, 0, 98);
+static void wallB(float x0, float z0, float x1, float z1, float h, unsigned c) {  /* solid, drawn, shadowed */
+    int from = nv;
+    block3(x0, z0, x1, z1, 0, h, c); solid(x0, z0, x1, z1, h);
+    cast(buf, from, nv, shad, &shadN, 90000, 0);
 }
-static void trexMap(void) {
-    light(72, 90, 40, RGB(255,180,100)); field(RGB(85,125,60), RGB(125,110,75), 0.75f, RGB(120,115,100), 2.5f);
-    for (int i = 0; i < 12; i++) { float x = i & 1 ? 98 : 46, z = 44 + i / 2 * 11, h = 4 + i * 5 % 7; solid(x - 1, z - 1, x + 1, z + 1, h); model(0, 0, 0); T(x,0,z, x,h,z, 1.1f, RGB(185,170,135)); K(x - 1.5f, z - 1.5f, x + 1.5f, z + 1.5f, h, h + 0.5f, RGB(165,150,120)); K(x - 1.5f, z - 1.5f, x + 1.5f, z + 1.5f, 0, 0.5f, RGB(165,150,120)); shadow(x, z, 3.5f);
-        for (int k = 0; k < 16; k++) { float a = k * 0.8f; model(0, 0, 0); blob(x + cosf(a) * 1.2f, k * h / 16, z + sinf(a) * 1.2f, 0.4f, 0.22f, RGB(55,135,55)); } }
-    unsigned bone = RGB(232,222,192); S(66, 90, 82, 96, 0.8f, RGB(130,120,100)); model(0, 0, 0);    /* skeleton on a plinth */
-    for (int k = 0; k < 20; k++) { float x = 66.5f + k * 0.8f, y = 5 + sinf(k * 0.17f) * 1.5f; O(x,y,93, 0.38f, bone); if (k > 6 && k < 15) for (int s = -1; s <= 1; s += 2) { T(x,y,93, x,y - 1.2f,93 + s * 1.5f, 0.12f, bone); T(x,y - 1.2f,93 + s * 1.5f, x,y - 2.6f,93 + s * 0.8f, 0.09f, bone); } }
-    for (int s = -1; s <= 1; s += 2) { T(72,5,93 + s * 0.8f, 73.5f,3,93 + s * 1.6f, 0.35f, bone); T(73.5f,3,93 + s * 1.6f, 72.5f,0.8f,93 + s * 1.6f, 0.28f, bone); }
-    blob(82.5f,6,93, 1.8f, 1.1f, bone); T(82,5,93, 85,4.6f,93, 0.4f, bone); O(83,6.4f,91.95f, 0.3f, RGB(30,20,15)); for (int k = 0; k < 7; k++) T(82 + k * 0.5f,5.3f,92.3f, 82 + k * 0.5f,4.8f,92.3f, 0.07f, bone);
-    for (int i = 0; i < 40; i++) { float x = 34 + i * 37 % 76, z = 34 + i * 53 % 76; if (fabsf(x - 72) < 12) continue; model(0, 0, 0); for (int k = 0; k < 5; k++) T(x,0,z, x + cosf(k * 1.26f) * 1.1f,0.9f,z + sinf(k * 1.26f) * 1.1f, 0.09f, RGB(50,150,65)); }
-    addChest(72, 0, 84); addChest(34, 0, 110); addChest(110, 0, 34);
+static void deco(float x0, float z0, float x1, float z1, float y0, float y1, unsigned c) { block3(x0, z0, x1, z1, y0, y1, c); }
+static void paint(int x0, int z0, int x1, int z1, float y, unsigned c, int step) {   /* mottled ground */
+    model(0, 0, 0);
+    for (int x = x0; x < x1; x += step)
+        for (int z = z0; z < z1; z += step)
+            flat(x, z, fminf(x + step, x1), fminf(z + step, z1), y, shade(c, 0.92f + ((x * 13 + z * 7 + x * z) & 15) * 0.011f));
 }
-static void escalatorMap(void) {                                  /* lanes must match the belt code */
-    grid(RGB(180,175,165), 0); room(RGB(175,165,150), RGB(200,195,185), 0, 0.4f);
-    for (int l = 0; l < 2; l++) { int x = l ? 76 : 60;
-        for (int i = 0; i < 22; i++) { float h = 0.3f * (i + 1); K(x, 40 + i, x + 8, 41 + i, 0, h, RGB(105,108,120)); solid(x, 40 + i, x + 8, 41 + i, h); K(x, 40.9f + i, x + 8, 41 + i, h, h + 0.02f, RGB(245,200,50));
-            for (int e = 0; e <= 8; e += 8) { K(x + e - 0.1f, 40 + i, x + e + 0.1f, 41 + i, h, h + 0.9f, RGB(150,200,215)); model(0, 0, 0); T(x + e,h + 1,40 + i, x + e,h + 1.3f,41 + i, 0.14f, RGB(30,30,34)); } } }
-    S(40, 62, 104, 104, 6.6f, RGB(190,180,165));
-    for (int x = 40; x < 104; x += 8) { K(x + 1, 61.9f, x + 7, 62, 1, 4.4f, x >= 56 && x < 88 ? RGB(150,140,128) : RGB(255,215,140)); K(x + 1, 103.8f, x + 7, 104, 7, 9, hue[x / 8 % 5]); }
-    for (int i = 0; i < 4; i++) { float x = i & 1 ? 52 : 92, z = i & 2 ? 54 : 46; S(x - 1, z - 1, x + 1, z + 1, 0.8f, RGB(90,70,55)); model(0, 0, 0); blob(x, 2, z, 1.2f, 1.5f, RGB(60,140,70)); }
-    addChest(72, 0, 58); addChest(46, 6.6f, 98); addChest(98, 6.6f, 98);
+static void steps(int x, int z, int dx, int dz, int wide, int n, unsigned c) {   /* climb along (dx,dz), 0.5 m rise */
+    for (int k = 0; k < n; k++) {
+        int a = x + dx * k, b = z + dz * k;
+        wallB(a, b, a + (dx ? 1 : wide), b + (dz ? 1 : wide), 0.5f * (k + 1), shade(c, k & 1 ? 1 : 0.85f));
+    }
 }
-static void balloonMap(void) {
-    field(RGB(125,205,100), RGB(150,220,110), 1, RGB(245,240,230), 1);
-    for (int i = 0; i < 16; i++) { float a = i * PI / 8, x = 72 + cosf(a) * 30, z = 72 + sinf(a) * 30; model(0, 0, 0); shadow(x, z, 2); K(x - 0.4f, z - 0.4f, x + 0.4f, z + 0.4f, 0, 0.7f, RGB(150,110,70));
-        for (int k = 0; k < 5; k++) { float bx = x + cosf(k * 1.26f), bz = z + sinf(k * 1.26f), y = 4 + k % 3; model(0, 0, 0); T(x,0.7f,z, bx,y - 1,bz, 0.02f, RGB(255,255,255)); blob(bx, y, bz, 0.8f, 1, hue[(i + k) % 5]); } }
-    for (int i = 0; i < 3; i++) { float x = 40 + i * 32, z = 126, y = 20 + i % 2 * 7; model(0, 0, 0); blob(x, y, z, 7, 8.5f, hue[i]); K(x - 1.2f, z - 1.2f, x + 1.2f, z + 1.2f, y - 13, y - 11, RGB(160,115,70)); T(x - 1,y - 11,z, x - 4,y - 6,z, 0.1f, RGB(90,70,50)); T(x + 1,y - 11,z, x + 4,y - 6,z, 0.1f, RGB(90,70,50)); }
-    S(66, 70, 78, 82, 0.5f, RGB(240,235,225)); for (int k = 0; k < 12; k++) K(66 + k, 70, 67 + k, 82, 4.5f + (k < 6 ? k : 11 - k) * 0.5f, 4.9f + (k < 6 ? k : 11 - k) * 0.5f, k & 1 ? RGB(245,245,245) : RGB(230,70,90));
-    for (int s = 0; s < 4; s++) { float x = s & 1 ? 77.6f : 66, z = s & 2 ? 81.6f : 70; K(x, z, x + 0.4f, z + 0.4f, 0, 4.6f, RGB(230,70,90)); }
-    addChest(72, 0.5f, 76); addChest(34, 0, 110); addChest(110, 0, 34);
+/* walk-in building with a doorway in every side listed in doors (1 south, 2 north, 4 west, 8 east) */
+static void shell(int x0, int z0, int x1, int z1, float h, unsigned wall, unsigned lid, int doors) {
+    int mx = (x0 + x1) / 2, mz = (z0 + z1) / 2;
+    if (doors & 1) { wallB(x0, z0, mx - 1, z0 + 1, h, wall); wallB(mx + 1, z0, x1, z0 + 1, h, wall); deco(mx - 1, z0, mx + 1, z0 + 1, 2.6f, h, wall); }
+    else wallB(x0, z0, x1, z0 + 1, h, wall);
+    if (doors & 2) { wallB(x0, z1 - 1, mx - 1, z1, h, wall); wallB(mx + 1, z1 - 1, x1, z1, h, wall); deco(mx - 1, z1 - 1, mx + 1, z1, 2.6f, h, wall); }
+    else wallB(x0, z1 - 1, x1, z1, h, wall);
+    if (doors & 4) { wallB(x0, z0 + 1, x0 + 1, mz - 1, h, wall); wallB(x0, mz + 1, x0 + 1, z1 - 1, h, wall); deco(x0, mz - 1, x0 + 1, mz + 1, 2.6f, h, wall); }
+    else wallB(x0, z0 + 1, x0 + 1, z1 - 1, h, wall);
+    if (doors & 8) { wallB(x1 - 1, z0 + 1, x1, mz - 1, h, wall); wallB(x1 - 1, mz + 1, x1, z1 - 1, h, wall); deco(x1 - 1, mz - 1, x1, mz + 1, 2.6f, h, wall); }
+    else wallB(x1 - 1, z0 + 1, x1, z1 - 1, h, wall);
+    deco(x0 - 0.4f, z0 - 0.4f, x1 + 0.4f, z1 + 0.4f, h, h + 0.3f, lid);
+    roof(x0, z0, x1, z1, h + 0.3f);
+    model(0, 0, 0); flat(x0 + 1, z0 + 1, x1 - 1, z1 - 1, 0.04f, shade(lid, 1.3f));
+}
+static void barrel(float x, float z, unsigned c) {
+    model(0, 0, 0); tube(x, 0, z, 0.45f, x, 1.1f, z, 0.45f, 1, c);
+    tube(x, 0.3f, z, 0.48f, x, 0.38f, z, 0.48f, 1, shade(c, 0.6f)); tube(x, 0.75f, z, 0.48f, x, 0.83f, z, 0.48f, 1, shade(c, 0.6f));
+    solid((int)x, (int)z, (int)x + 1, (int)z + 1, 1.1f); shadow(x + 0.4f, z + 0.2f, 1);
+}
+static void deadTree(float x, float z) {
+    model(0, 0, 0);
+    tube(x, 0, z, 0.3f, x, 2.6f, z, 0.18f, 1, RGB(55,40,35));
+    tube(x, 1.8f, z, 0.12f, x + 1.2f, 3.3f, z + 0.3f, 0.03f, 1, RGB(55,40,35));
+    tube(x, 2.2f, z, 0.11f, x - 1, 3.6f, z - 0.4f, 0.03f, 1, RGB(55,40,35));
+    tube(x, 2.6f, z, 0.1f, x + 0.2f, 4.2f, z - 0.2f, 0.02f, 1, RGB(55,40,35));
+    solid((int)x, (int)z, (int)x + 1, (int)z + 1, 2.6f);
+}
+static void rimWall(unsigned c, float h) {    /* 84 m square arena edge, 30..114 */
+    wallB(29, 29, 115, 30, h, c); wallB(29, 114, 115, 115, h, c); wallB(29, 30, 30, 114, h, shade(c, 0.9f)); wallB(114, 30, 115, 114, h, shade(c, 0.9f));
+}
+static void addLava(float x0, float z0, float x1, float z1) {
+    if (lavaN >= 24) return;
+    lava[lavaN][0] = x0; lava[lavaN][1] = z0; lava[lavaN][2] = x1; lava[lavaN++][3] = z1;
+    model(0, 0, 0);
+    flat(x0 - 0.3f, z0 - 0.3f, x1 + 0.3f, z1 + 0.3f, 0.02f, RGB(35,20,18));
+    for (float x = x0; x < x1 - 0.01f; x += 1)
+        for (float z = z0; z < z1 - 0.01f; z += 1) {
+            int k = ((int)x * 7 + (int)z * 13) % 5;
+            flat(x, z, fminf(x + 1, x1), fminf(z + 1, z1), 0.03f, k == 0 ? RGB(255,215,70) : (k < 3 ? RGB(255,120,20) : RGB(215,50,10)));
+        }
+    glowPool((x0 + x1) / 2, (z0 + z1) / 2, fminf(9, fmaxf(x1 - x0, z1 - z0) * 0.6f + 1.5f), RGBA(255,90,20,80));
+}
+static int onLava(float x, float z) {
+    for (int i = 0; i < lavaN; i++)
+        if (x > lava[i][0] && x < lava[i][2] && z > lava[i][1] && z < lava[i][3]) return 1;
+    return 0;
+}
+
+/* ---------- Emberton: a mining town split open by lava ---------- */
+static void emberton(void) {
+    field(RGB(92,74,66), RGB(70,56,54), 1, RGB(40,28,30), 0.6f);
+    rimWall(RGB(62,44,42), 4);
+    paint(30, 68, 114, 76, 0.01f, RGB(58,52,56), 2); paint(68, 30, 76, 114, 0.012f, RGB(58,52,56), 2);
+    /* the crater: a lava ring with four stone bridges to the forge */
+    paint(62, 62, 82, 82, 0.015f, RGB(84,70,70), 2);
+    addLava(62, 62, 70, 66); addLava(74, 62, 82, 66); addLava(62, 78, 70, 82); addLava(74, 78, 82, 82);
+    addLava(62, 66, 66, 70); addLava(62, 74, 66, 78); addLava(78, 66, 82, 70); addLava(78, 74, 82, 78);
+    addLava(33, 60, 38, 62); addLava(38, 61, 46, 63); addLava(98, 86, 104, 88); addLava(104, 87, 110, 90);
+    addLava(86, 34, 88, 44); addLava(87, 44, 89, 52); addLava(52, 96, 54, 108);
+    forgeX = 72; forgeZ = 72;
+    wallB(71, 71, 73, 73, 2.2f, RGB(62,58,78));
+    deco(70.6f, 70.6f, 73.4f, 73.4f, 2.2f, 2.5f, RGB(255,190,60));
+    deco(71.3f, 70.9f, 72.7f, 71, 0.7f, 1.7f, RGB(150,60,255)); deco(71.3f, 73, 72.7f, 73.1f, 0.7f, 1.7f, RGB(150,60,255));
+    model(0, 0, 0); tube(72, 2.5f, 72, 0.5f, 72, 4.4f, 72, 0.12f, 1, RGB(200,205,225));
+    deco(69.8f, 71.93f, 74.2f, 72.07f, 4.45f, 5.75f, RGB(34,22,44)); sign3d(72, 4.6f, 71.85f, 0, 0.19f, "FORGE", RGB(255,225,90)); sign3d(72, 4.6f, 72.15f, 1, 0.19f, "FORGE", RGB(255,225,90));
+    /* tavern with a long bar */
+    shell(40, 40, 60, 56, 4.2f, RGB(120,72,52), RGB(66,42,40), 2 | 8);
+    sign3d(50, 4.7f, 56.5f, 1, 0.28f, "THE ASH TAP", RGB(255,180,70));
+    wallB(43, 44, 45, 52, 1.1f, RGB(96,58,36)); deco(42.8f, 43.8f, 45.2f, 52.2f, 1.1f, 1.22f, RGB(190,140,80));
+    for (int k = 0; k < 4; k++) { float z = 45 + k * 2; model(0, 0, 0); tube(46.2f, 0, z, 0.08f, 46.2f, 0.75f, z, 0.08f, 1, RGB(150,150,160)); tube(46.2f, 0.75f, z, 0.35f, 46.2f, 0.85f, z, 0.35f, 1, RGB(150,40,40)); }
+    for (int y = 0; y < 2; y++) { deco(41, 44, 41.5f, 52, 1.5f + y * 0.7f, 1.58f + y * 0.7f, RGB(80,50,32));
+        for (int k = 0; k < 16; k++) deco(41.15f, 44.2f + k * 0.48f, 41.35f, 44.4f + k * 0.48f, 1.58f + y * 0.7f, 2.0f + y * 0.7f, hue[(k + y * 2) % 5]); }
+    wallB(52, 44, 54, 46, 0.9f, RGB(110,70,42)); wallB(52, 50, 54, 52, 0.9f, RGB(110,70,42));
+    glowPool(50, 48, 7, RGBA(255,170,80,70));
+    /* bank, general store, chapel and two burnt cottages */
+    shell(86, 54, 102, 64, 4.6f, RGB(122,112,108), RGB(70,62,70), 1 | 4);
+    sign3d(94, 5.1f, 53.5f, 0, 0.3f, "BANK", RGB(235,225,190));
+    for (int k = 0; k < 4; k++) deco(87.5f + k * 4.2f, 53.4f, 88.1f + k * 4.2f, 54, 0, 4.6f, RGB(196,188,176));
+    wallB(90, 59, 98, 60, 1.1f, RGB(90,70,60));
+    shell(40, 84, 56, 94, 3.8f, RGB(95,108,104), RGB(60,58,64), 1 | 8);
+    sign3d(48, 4.3f, 83.5f, 0, 0.26f, "STORE", RGB(230,235,210));
+    wallB(43, 87, 45, 91, 1.4f, RGB(120,90,60)); wallB(49, 89, 53, 90, 1.4f, RGB(120,90,60));
+    shell(88, 94, 100, 108, 5, RGB(150,135,128), RGB(75,48,48), 1 | 4);
+    wallB(100, 98, 104, 104, 9, RGB(140,124,118)); model(0, 0, 0); tube(102, 9, 101, 2.6f, 102, 13, 101, 0.1f, 1, RGB(75,48,48));
+    for (int k = 0; k < 3; k++) { wallB(91, 98 + k * 3, 93, 99 + k * 3, 0.9f, RGB(96,62,44)); wallB(95, 98 + k * 3, 97, 99 + k * 3, 0.9f, RGB(96,62,44)); }
+    wallB(58, 100, 66, 101, 2.6f, RGB(88,62,52)); wallB(58, 101, 59, 108, 1.6f, RGB(88,62,52)); wallB(65, 101, 66, 105, 2.0f, RGB(88,62,52));
+    wallB(98, 36, 108, 37, 2.8f, RGB(88,62,52)); wallB(107, 37, 108, 45, 1.8f, RGB(88,62,52));
+    /* wrecked ore truck, crates, barrels and dead trees */
+    wallB(78, 42, 82, 50, 1.3f, RGB(150,88,40)); deco(78.3f, 47.5f, 81.7f, 50, 1.3f, 2.5f, RGB(130,70,34)); deco(78.5f, 49.9f, 81.5f, 50.1f, 1.7f, 2.3f, RGB(60,70,90));
+    for (int k = 0; k < 4; k++) { model(0, 0, 0); float x = k & 1 ? 82.2f : 77.8f, z = k & 2 ? 48.5f : 43.5f; tube(x, 0.6f, z - 0.6f, 0.6f, x, 0.6f, z + 0.6f, 0.6f, 1, RGB(25,22,24)); }
+    crate(34, 100); crate(36, 101); crate(108, 66); crate(62, 34);
+    barrel(58.5f, 58.5f, RGB(170,50,40)); barrel(84.5f, 66.5f, RGB(60,90,110)); barrel(66.5f, 90.5f, RGB(170,50,40)); barrel(108.5f, 108.5f, RGB(60,90,110));
+    deadTree(36.5f, 70.5f); deadTree(60.5f, 112); deadTree(108.5f, 78.5f); deadTree(80.5f, 32.5f); deadTree(34.5f, 34.5f);
+    model(0, 0, 0);
+    for (int i = 0; i < 60; i++) { float a = i * 0.1047f, q = 52 + i * 7 % 13; blob(72 + cosf(a * 1.0f) * q, -1, 72 + sinf(a) * q, 7 + i % 4, 5 + i * 5 % 7, RGB(48,32,36)); }
+    addBike(68, 46); addBike(70.5f, 46);
+    startAt(72, 56);
+    addChest(50, 0, 42); addChest(94, 0, 62); addChest(94, 0, 101); addChest(48, 0, 92); addChest(34, 0, 110);
+}
+
+/* ---------- High Tide: a party yacht far out at sea ---------- */
+static float hullHalf(float z) { return z < 92 ? 22 : 22 - (z - 92) * 0.8f; }
+static void highTide(void) {
+    paint(-30, -30, 174, 174, -3.5f, RGB(24,92,140), 6);
+    for (int i = 0; i < 260; i++) { float x = -20 + i * 71 % 180, z = -20 + i * 113 % 185; flat(x, z, x + 1.5f, z + 0.2f, -3.45f, RGB(170,215,235)); }
+    solid(0, 0, G, G, 9);                                              /* everything off the boat is a wall */
+    for (int z = 30; z < 114; z++) {
+        int half = hullHalf(z);
+        solid(72 - half, z, 72 + half, z + 1, 0);
+        model(0, 0, 0);
+        for (int x = 72 - half; x < 72 + half; x++)
+            flat(x, z, x + 1, z + 1, 0, shade(RGB(186,136,88), 0.9f + ((x * 3) & 3) * 0.05f + ((z / 4 + x) & 1) * 0.02f));
+        for (int s = -1; s <= 1; s += 2) {
+            float x = 72 + s * half;
+            deco(x - 0.12f, z, x + 0.12f, z + 1, -4, 0.15f, RGB(238,240,248)); deco(x - 0.13f, z, x + 0.13f, z + 1, -2.4f, -1.9f, RGB(30,60,130));
+            deco(x - 0.04f, z, x + 0.04f, z + 1, 0.95f, 1.05f, RGB(225,230,240)); deco(x - 0.05f, z, x + 0.05f, z + 0.12f, 0, 1, RGB(200,205,220));
+        }
+    }
+    deco(50, 29.8f, 94, 30.2f, -4, 1.0f, RGB(238,240,248));
+    /* bow tip */
+    for (int k = 0; k < 8; k++) { float h = hullHalf(114) - k * 0.55f; if (h > 0.3f) deco(72 - h, 114 + k, 72 + h, 115 + k, -4, 0.1f, RGB(238,240,248)); }
+    /* helipad on the stern */
+    model(0, 0, 0);
+    for (int i = 0; i < 24; i++) { float a = i * PI / 12, b = a + PI / 12, p[3] = {72, 0.02f, 41}, q[3] = {72 + cosf(a) * 8, 0.02f, 41 + sinf(a) * 8}, r[3] = {72 + cosf(b) * 8, 0.02f, 41 + sinf(b) * 8}; quad(p, q, r, r, RGB(70,80,105)); }
+    deco(69, 37, 70, 45, 0.02f, 0.05f, RGB(255,220,80)); deco(74, 37, 75, 45, 0.02f, 0.05f, RGB(255,220,80)); deco(70, 40.5f, 74, 41.5f, 0.02f, 0.05f, RGB(255,220,80));
+    /* main saloon: walk through it, or take the stairs up onto its roof */
+    shell(62, 54, 82, 72, 3, RGB(240,243,250), RGB(190,200,220), 1 | 2 | 4 | 8);
+    for (int s = -1; s <= 1; s += 2) for (int k = 0; k < 2; k++) { float x = 72 + s * 10.05f, z = 55.5f + k * 11; deco(x - 0.05f, z, x + 0.05f, z + 4, 1.0f, 2.3f, RGB(60,120,180)); }
+    wallB(66, 58, 70, 60, 0.9f, RGB(235,80,120)); wallB(74, 66, 78, 68, 0.9f, RGB(60,160,200));
+    steps(56, 57, 1, 0, 3, 6, RGB(215,220,232)); wallB(56, 60, 62, 63, 3.0f, RGB(215,220,232));   /* port stairs */
+    steps(87, 66, -1, 0, 3, 6, RGB(215,220,232)); wallB(82, 63, 88, 66, 3.0f, RGB(215,220,232));
+    solid(62, 54, 82, 72, 0); roof(62, 54, 82, 72, 3.3f);
+    wallB(62, 54, 63, 55, 3, RGB(240,243,250));
+    /* pool deck */
+    deco(65.6f, 78.6f, 78.4f, 89.4f, 0, 0.12f, RGB(240,244,250));
+    model(0, 0, 0); flat(66, 79, 78, 89, 0.14f, RGB(50,190,225));
+    for (int k = 0; k < 8; k++) flat(66.5f + k * 1.4f, 80 + k % 3 * 3, 67.3f + k * 1.4f, 80.2f + k % 3 * 3, 0.15f, RGB(190,240,255));
+    for (int k = 0; k < 4; k++) { float z = 78 + k * 3.2f; for (int s = -1; s <= 1; s += 2) { float x = 72 + s * 13; wallB(x - 1, z, x + 1, z + 1, 0.45f, RGB(250,250,250)); deco(x - 1, z, x + 1, z + 1, 0.45f, 0.55f, hue[k % 5]); } }
+    /* forward bar and bridge */
+    wallB(66, 96, 78, 98, 1.15f, RGB(120,80,56)); deco(65.8f, 95.8f, 78.2f, 98.2f, 1.15f, 1.25f, RGB(235,235,240));
+    for (int k = 0; k < 9; k++) { model(0, 0, 0); blob(66.8f + k * 1.3f, 1.45f, 97, 0.16f, 0.16f, hue[k % 5]); }
+    shell(66, 101, 78, 109, 3.4f, RGB(240,243,250), RGB(40,70,130), 1);
+    deco(67, 109, 77, 109.1f, 1.2f, 2.6f, RGB(60,120,180));
+    sign3d(72, 4, 100.5f, 0, 0.26f, "HIGH TIDE", RGB(255,90,160));
+    model(0, 0, 0); tube(72, 3.7f, 105, 0.15f, 72, 9, 105, 0.08f, 1, RGB(225,230,240)); deco(70, 104.9f, 74, 105.1f, 7.4f, 7.55f, RGB(225,230,240));
+    crate(54, 74); crate(88, 48); crate(52, 36); barrel(92.5f, 70.5f, RGB(60,110,170));
+    startAt(72, 44);
+    addChest(72, 0, 63); addChest(52, 0, 90); addChest(92, 0, 90); addChest(72, 3.3f, 63); addChest(72, 0, 104);
+}
+
+/* ---------- Terminus: a mountain rail halt with a train that does not stop ---------- */
+static void terminus(void) {
+    field(RGB(135,140,148), RGB(116,122,132), 1, RGB(90,96,110), 0.8f);
+    rimWall(RGB(105,100,112), 3);
+    /* track bed through the middle */
+    paint(30, 67, 114, 77, 0.015f, RGB(84,74,70), 2);
+    for (int x = 30; x < 114; x += 2) deco(x, 69, x + 0.7f, 75, 0.02f, 0.08f, RGB(92,62,44));
+    for (int s = -1; s <= 1; s += 2) deco(30, 72 + s * 1.7f - 0.1f, 114, 72 + s * 1.7f + 0.1f, 0.08f, 0.2f, RGB(190,195,205));
+    /* platforms */
+    for (int s = 0; s < 2; s++) { int z = s ? 77 : 59;
+        wallB(38, z, 106, z + 8, 0.5f, RGB(168,160,156)); deco(38, s ? z : z + 7.6f, 106, s ? z + 0.4f : z + 8, 0.5f, 0.53f, RGB(250,205,50));
+        for (int k = 0; k < 6; k++) { float x = 44 + k * 11, pz_ = z + 4; model(0, 0, 0); tube(x, 0.5f, pz_, 0.18f, x, 4, pz_, 0.18f, 1, RGB(40,110,100)); solid((int)x, (int)pz_, (int)x + 1, (int)pz_ + 1, 4); }
+        deco(42, z + 1.5f, 102, z + 6.5f, 4, 4.3f, s ? RGB(150,62,54) : RGB(50,100,120)); roof(42, z + 2, 102, z + 6, 4.3f);
+        for (int k = 0; k < 4; k++) wallB(49 + k * 14, s ? z + 6 : z + 1, 53 + k * 14, s ? z + 7 : z + 2, 1.0f, RGB(110,72,46)); }
+    sign3d(72, 4.4f, 60.4f, 0, 0.18f, "TERMINUS", RGB(255,240,200)); sign3d(72, 4.4f, 83.6f, 1, 0.18f, "TERMINUS", RGB(255,240,200));
+    /* station house, signal box, freight yard */
+    shell(56, 40, 88, 52, 4.4f, RGB(166,110,88), RGB(74,60,72), 2 | 4 | 8);
+    for (int k = 0; k < 4; k++) wallB(62 + k * 6, 44, 64 + k * 6, 47, 0.9f, RGB(120,86,60));
+    model(0, 0, 0); tube(72, 5.6f, 52.2f, 0.9f, 72, 5.6f, 52.5f, 0.9f, 1, RGB(245,240,225));
+    shell(92, 92, 102, 102, 3.4f, RGB(96,130,120), RGB(60,56,66), 1 | 4);
+    wallB(40, 92, 52, 97, 2.8f, RGB(186,70,54)); wallB(46, 103, 58, 108, 2.8f, RGB(60,104,160)); wallB(68, 94, 73, 108, 2.8f, RGB(212,150,50));
+    for (int k = 0; k < 6; k++) { deco(40.8f + k * 2, 91.9f, 41.2f + k * 2, 92, 0.2f, 2.6f, RGB(130,46,38)); deco(46.8f + k * 2, 102.9f, 47.2f + k * 2, 103, 0.2f, 2.6f, RGB(40,70,110)); }
+    crate(84, 90); crate(86, 91); crate(34, 46); crate(36, 46); crate(106, 40); crate(60, 90);
+    barrel(98.5f, 48.5f, RGB(60,120,90)); barrel(99.5f, 49.5f, RGB(170,60,44)); barrel(34.5f, 108.5f, RGB(60,120,90));
+    /* mountains */
+    model(0, 0, 0);
+    for (int i = 0; i < 22; i++) { float a = i * PI / 11, q = 68 + i * 7 % 17, x = 72 + cosf(a) * q, z = 72 + sinf(a) * q, h = 16 + i * 11 % 18;
+        if (fabsf(z - 72) < 14) continue;                     /* leave the cutting open for the train */
+        tube(x, -1, z, 15, x, h, z, 0.3f, 1, RGB(104,112,132)); tube(x, h * 0.68f, z, 15 * 0.34f, x, h + 0.2f, z, 0.3f, 1, RGB(238,242,250)); }
+    paint(-60, 70, 30, 74, -0.01f, RGB(84,74,70), 4); paint(114, 70, 200, 74, -0.01f, RGB(84,74,70), 4);
+    trainT = 0; trainX = -999;
+    startAt(82, 55);
+    addChest(72, 0, 48); addChest(44, 0.5f, 80); addChest(100, 0.5f, 62); addChest(97, 0, 97); addChest(40, 0, 106);
+}
+static void drawTrain(void) {
+    if (trainX < -900) return;
+    model(0, 0, 0);
+    for (int k = 0; k < 6; k++) {
+        float x = trainX - k * 11.5f;
+        if (x < -70 || x > 210) continue;
+        unsigned c = k == 0 ? RGB(228,60,60) : (k & 1 ? RGB(232,236,244) : RGB(208,214,228));
+        box(x - 5.5f, 1.9f, 72, 5.4f, 1.4f, 1.55f, c);
+        box(x - 5.5f, 0.55f, 72, 4.8f, 0.25f, 1.3f, RGB(45,45,55));
+        box(x - 5.5f, 3.4f, 72, 5.3f, 0.12f, 1.4f, RGB(100,108,128));
+        box(x - 5.5f, 1.35f, 72, 5.41f, 0.14f, 1.57f, k == 0 ? RGB(255,220,80) : RGB(225,60,60));
+        for (int w = 0; w < 5; w++) box(x - 9.6f + w * 2.05f, 2.4f, 72, 0.7f, 0.42f, 1.58f, RGB(70,120,170));
+        if (k == 0) for (int s = -1; s <= 1; s += 2) box(x - 0.08f, 1.0f, 72 + s * 0.9f, 0.06f, 0.14f, 0.2f, RGB(255,250,200));
+    }
+}
+
+/* ---------- Dustwater: a frontier village round a dry crossroads ---------- */
+static void cactus(float x, float z) {
+    model(0, 0, 0); tube(x, 0, z, 0.3f, x, 2.8f, z, 0.26f, 1, RGB(70,140,82));
+    for (int s = -1; s <= 1; s += 2) { float y = s < 0 ? 1.2f : 1.7f; box(x + s * 0.45f, y, z, 0.35f, 0.15f, 0.15f, RGB(70,140,82)); tube(x + s * 0.75f, y, z, 0.17f, x + s * 0.75f, y + 0.9f, z, 0.15f, 1, RGB(86,156,92)); }
+    solid((int)x, (int)z, (int)x + 1, (int)z + 1, 2.8f);
+}
+static void dustwater(void) {
+    field(RGB(216,170,108), RGB(196,148,94), 1, RGB(160,112,74), 0.7f);
+    rimWall(RGB(176,124,84), 3.6f);
+    paint(30, 68, 114, 76, 0.01f, RGB(168,128,86), 2); paint(68, 30, 76, 114, 0.012f, RGB(168,128,86), 2);
+    /* cantina with a balcony */
+    shell(46, 52, 62, 64, 3.6f, RGB(222,188,140), RGB(150,72,54), 2 | 8);
+    sign3d(54, 4.1f, 64.5f, 1, 0.26f, "CANTINA", RGB(120,40,30));
+    wallB(49, 56, 57, 57, 1.1f, RGB(120,80,50));
+    steps(40, 52, 0, 1, 3, 6, RGB(150,108,72)); wallB(40, 58, 46, 62, 3.0f, RGB(150,108,72));
+    roof(46, 52, 62, 64, 3.9f); addChest(54, 3.9f, 58);
+    /* barn */
+    shell(84, 84, 102, 102, 5, RGB(166,66,50), RGB(112,86,70), 1 | 4 | 2);
+    for (int k = 0; k < 3; k++) { wallB(94 + k * 2, 96, 96 + k * 2, 99, 1.0f + k % 2 * 0.5f, RGB(224,190,90)); }
+    deco(92.8f, 83.9f, 93.2f, 84, 2.6f, 5, RGB(240,230,210));
+    /* adobe houses */
+    shell(84, 46, 98, 58, 3.4f, RGB(206,160,118), RGB(128,90,66), 2 | 4);
+    shell(46, 86, 58, 100, 3.4f, RGB(230,204,164), RGB(96,116,120), 1 | 8);
+    /* water tower */
+    for (int k = 0; k < 4; k++) { float x = 100 + (k & 1) * 6, z = 34 + (k / 2) * 6; wallB(x, z, x + 1, z + 1, 6, RGB(120,84,56)); }
+    model(0, 0, 0); tube(103.5f, 6, 37.5f, 4, 103.5f, 10, 37.5f, 4, 1, RGB(152,110,74)); tube(103.5f, 10, 37.5f, 4.3f, 103.5f, 11.6f, 37.5f, 0.2f, 1, RGB(116,80,58));
+    sign3d(103.5f, 7.5f, 41.6f, 1, 0.3f, "DUSTWATER", RGB(245,235,210));
+    /* stalls, broken wagon, sandbags, hay */
+    for (int k = 0; k < 3; k++) { float x = 62 + k * 0.1f, z = 80 + k * 8; wallB(x, z, x + 4, z + 1, 1, RGB(130,90,58));
+        deco(x, z - 0.4f, x + 0.2f, z - 0.2f, 0, 2.6f, RGB(90,62,44)); deco(x + 3.8f, z - 0.4f, x + 4, z - 0.2f, 0, 2.6f, RGB(90,62,44));
+        for (int j = 0; j < 4; j++) deco(x + j, z - 0.8f, x + j + 1, z + 1.4f, 2.6f, 2.75f, j & 1 ? RGB(240,232,214) : hue[k]);
+        for (int j = 0; j < 6; j++) { model(0, 0, 0); blob(x + 0.5f + j * 0.6f, 1.15f, z + 0.5f, 0.22f, 0.2f, j & 1 ? RGB(230,120,40) : RGB(200,60,50)); } }
+    wallB(70, 70, 74, 73, 1.1f, RGB(132,90,54)); deco(70.2f, 70.2f, 73.8f, 72.8f, 1.1f, 1.4f, RGB(100,68,44));
+    for (int k = 0; k < 4; k++) { model(0, 0, 0); float x = k & 1 ? 74.2f : 69.8f, z = k & 2 ? 72.4f : 70.6f; tube(x, 0.7f, z - 0.12f, 0.7f, x, 0.7f, z + 0.12f, 0.7f, 1, RGB(70,48,34)); }
+    wallB(66, 48, 72, 49, 1, RGB(184,164,120)); wallB(78, 64, 79, 68, 1, RGB(184,164,120)); wallB(65, 76, 66, 79, 1, RGB(184,164,120));
+    wallB(80, 76, 82, 78, 1, RGB(226,192,88)); wallB(82, 76, 84, 78, 0.5f, RGB(226,192,88)); wallB(36, 76, 38, 78, 1, RGB(226,192,88));
+    cactus(34.5f, 40.5f); cactus(108.5f, 72.5f); cactus(62.5f, 36.5f); cactus(34.5f, 104.5f); cactus(108.5f, 108.5f); cactus(80.5f, 108.5f);
+    barrel(63.5f, 66.5f, RGB(140,86,50)); barrel(82.5f, 96.5f, RGB(140,86,50)); barrel(99.5f, 60.5f, RGB(140,86,50)); crate(76, 40); crate(40, 80);
+    model(0, 0, 0);
+    for (int i = 0; i < 40; i++) { float a = i * PI / 20, q = 60 + i * 11 % 19; blob(72 + cosf(a) * q, -1, 72 + sinf(a) * q, 9 + i % 5, 6 + i * 3 % 9, RGB(182,118,80)); }
+    addBike(77, 46); addBike(79.5f, 46);
+    startAt(72, 40);
+    addChest(52, 0, 93); addChest(91, 0, 52); addChest(93, 0, 90); addChest(36, 0, 36);
+}
+
+/* ---------- Derrick: an oil yard with a climbable rig ---------- */
+static void derrick(void) {
+    field(RGB(178,134,86), RGB(150,112,76), 1, RGB(130,92,66), 0.6f);
+    rimWall(RGB(140,84,56), 3.4f);
+    for (int k = 30; k < 114; k += 3) { deco(k, 29.9f, k + 0.3f, 30.1f, 0, 3.6f, RGB(96,60,44)); deco(k, 113.9f, k + 0.3f, 114.1f, 0, 3.6f, RGB(96,60,44)); }
+    /* rig: platform at 3 m with stairs on two sides, lattice above */
+    wallB(68, 68, 76, 76, 3, RGB(122,110,104));
+    deco(68, 68, 76, 76, 3, 3.05f, RGB(150,140,130));
+    steps(62, 70, 1, 0, 3, 6, RGB(160,96,58)); steps(81, 71, -1, 0, 3, 6, RGB(160,96,58));
+    model(0, 0, 0);
+    for (int k = 0; k < 4; k++) { float x = k & 1 ? 75.6f : 68.4f, z = k & 2 ? 75.6f : 68.4f; tube(x, 3, z, 0.22f, 72 + (x - 72) * 0.2f, 18, 72 + (z - 72) * 0.2f, 0.14f, 1, RGB(190,70,44)); }
+    for (int j = 1; j < 5; j++) { float y = 3 + j * 3, h = 3.6f * (1 - j * 0.16f); for (int s = -1; s <= 1; s += 2) { box(72, y, 72 + s * h, h, 0.09f, 0.09f, RGB(205,90,54)); box(72 + s * h, y, 72, 0.09f, 0.09f, h, RGB(205,90,54)); } }
+    box(72, 18.3f, 72, 1.1f, 0.3f, 1.1f, RGB(240,200,60));
+    addChest(72, 3, 72);
+    /* containers and a tin shed */
+    wallB(40, 44, 52, 49, 2.8f, RGB(170,74,48)); wallB(92, 96, 104, 101, 2.8f, RGB(64,110,130)); wallB(40, 92, 45, 104, 2.8f, RGB(120,124,80)); wallB(98, 40, 103, 52, 2.8f, RGB(196,142,56));
+    for (int k = 0; k < 6; k++) { deco(40.8f + k * 2, 49, 41.2f + k * 2, 49.1f, 0.2f, 2.6f, RGB(130,52,36)); deco(92.8f + k * 2, 95.9f, 93.2f + k * 2, 96, 0.2f, 2.6f, RGB(46,80,96)); }
+    shell(84, 60, 100, 74, 3.6f, RGB(150,152,150), RGB(128,84,60), 1 | 4 | 2);
+    wallB(95, 64, 98, 66, 1.1f, RGB(100,100,110));
+    shell(46, 62, 56, 72, 3.2f, RGB(166,122,88), RGB(90,88,92), 2 | 8);
+    /* tanks and pipework */
+    drum(56, 96, 5, 4.5f, RGB(188,176,150)); drum(88, 44, 4, 3.6f, RGB(170,86,60));
+    model(0, 0, 0);
+    tube(61, 0.6f, 96, 0.45f, 61, 0.6f, 82, 0.45f, 1, RGB(120,80,58)); solid(61, 82, 62, 96, 1.1f);
+    tube(92, 2.9f, 44, 0.35f, 92, 2.9f, 60, 0.35f, 1, RGB(120,80,58));
+    for (int k = 0; k < 3; k++) { float x = 64 + k * 9; tube(x, 0.45f, 54, 0.45f, x, 0.45f, 60, 0.45f, 1, RGB(132,134,140)); solid((int)x, 54, (int)x + 1, 60, 0.9f); }
+    /* pumpjack */
+    wallB(74, 90, 78, 100, 0.5f, RGB(80,76,80)); wallB(75, 94, 77, 96, 3, RGB(200,160,48));
+    model(0, 0, 0); tube(76, 3.2f, 90, 0.28f, 76, 3.9f, 99, 0.28f, 1, RGB(200,160,48)); box(76, 3, 89.7f, 0.4f, 0.8f, 0.5f, RGB(50,46,50));
+    barrel(66.5f, 82.5f, RGB(190,56,40)); barrel(67.5f, 83.5f, RGB(190,56,40)); barrel(66.5f, 84.5f, RGB(60,100,130)); barrel(104.5f, 82.5f, RGB(190,56,40));
+    barrel(52.5f, 52.5f, RGB(60,100,130)); barrel(36.5f, 66.5f, RGB(190,56,40));
+    crate(58, 46); crate(60, 47); crate(106, 106); crate(34, 34);
+    model(0, 0, 0);
+    for (int i = 0; i < 40; i++) { float a = i * PI / 20, q = 62 + i * 11 % 19; blob(72 + cosf(a) * q, -1, 72 + sinf(a) * q, 9 + i % 5, 5 + i * 3 % 7, RGB(160,108,74)); }
+    addBike(80, 34); addBike(82.5f, 34);
+    startAt(72, 40);
+    addChest(46, 0, 42); addChest(96, 0, 70); addChest(51, 0, 66); addChest(100, 0, 108);
+}
+
+/* ---------- Skyline: a building-site rooftop above the city ---------- */
+static void skyline(void) {
+    paint(-60, -60, 204, 204, -45, RGB(52,56,78), 12);
+    srand(11);
+    model(0, 0, 0);
+    for (int i = 0; i < 150; i++) {
+        float x = -50 + rand() % 244, z = -50 + rand() % 244, w = 4 + rand() % 6, h = 8 + rand() % 34;
+        if (x > 14 && x < 130 && z > 14 && z < 130) continue;
+        box(x, -45 + h / 2, z, w, h / 2, w, shade(RGB(110,130,170), 0.6f + i % 5 * 0.12f));
+        for (int k = 3; k < h; k += 4) box(x, -45 + k, z, w + 0.06f, 0.5f, w + 0.06f, RGB(230,220,170));
+    }
+    box(72, -23, 72, 42.4f, 22.9f, 42.4f, RGB(96,110,142));             /* our own tower */
+    for (int y = -40; y < 0; y += 4) box(72, y, 72, 42.5f, 0.6f, 42.5f, RGB(150,196,230));
+    solid(0, 0, G, G, 9); solid(30, 30, 114, 114, 0);
+    paint(30, 30, 114, 114, 0, RGB(150,148,152), 3);
+    for (int u = 30; u < 114; u += 2) {                                    /* glass parapet */
+        for (int e = 0; e < 2; e++) { float w = e ? 114 : 30;
+            deco(u, w - 0.1f, u + 1.9f, w + 0.1f, 0, 1.0f, RGB(130,195,230)); deco(w - 0.1f, u, w + 0.1f, u + 1.9f, 0, 1.0f, RGB(130,195,230));
+            deco(u, w - 0.14f, u + 2, w + 0.14f, 1.0f, 1.1f, RGB(225,230,240)); deco(w - 0.14f, u, w + 0.14f, u + 2, 1.0f, 1.1f, RGB(225,230,240)); }
+    }
+    /* two glass offices at opposite corners */
+    shell(38, 76, 56, 98, 3.8f, RGB(108,160,196), RGB(70,78,104), 1 | 8);
+    shell(88, 46, 106, 68, 3.8f, RGB(196,150,108), RGB(70,78,104), 2 | 4);
+    for (int k = 0; k < 3; k++) { wallB(42 + k * 4, 84, 44 + k * 4, 86, 0.9f, RGB(230,230,235)); wallB(92 + k * 4, 56, 94 + k * 4, 58, 0.9f, RGB(230,230,235)); }
+    /* central plant room with a walkway on top */
+    wallB(66, 66, 78, 78, 2.5f, RGB(120,122,136));
+    steps(61, 66, 1, 0, 3, 5, RGB(200,176,60)); steps(82, 75, -1, 0, 3, 5, RGB(200,176,60));
+    for (int k = 0; k < 2; k++) { float x = 68 + k * 5; model(0, 0, 0); tube(x, 2.5f, 74, 1.2f, x, 3.3f, 74, 1.2f, 1, RGB(170,176,190)); box(x, 3.35f, 74, 1.0f, 0.05f, 0.1f, RGB(50,50,60)); box(x, 3.36f, 74, 0.1f, 0.05f, 1.0f, RGB(50,50,60)); }
+    addChest(72, 2.5f, 70);
+    /* helipad */
+    model(0, 0, 0);
+    for (int i = 0; i < 24; i++) { float a = i * PI / 12, b = a + PI / 12, p[3] = {48, 0.02f, 48}, q[3] = {48 + cosf(a) * 10, 0.02f, 48 + sinf(a) * 10}, r[3] = {48 + cosf(b) * 10, 0.02f, 48 + sinf(b) * 10}; quad(p, q, r, r, RGB(62,70,92)); }
+    deco(45, 43, 46, 53, 0.02f, 0.05f, RGB(250,250,250)); deco(50, 43, 51, 53, 0.02f, 0.05f, RGB(250,250,250)); deco(46, 47.5f, 50, 48.5f, 0.02f, 0.05f, RGB(250,250,250));
+    /* crane, girders, AC units, cable drums */
+    wallB(97, 97, 100, 100, 3, RGB(240,190,40));
+    model(0, 0, 0); tube(98.5f, 3, 98.5f, 0.5f, 98.5f, 16, 98.5f, 0.5f, 1, RGB(240,190,40));
+    box(84, 16.2f, 98.5f, 18, 0.35f, 0.35f, RGB(240,190,40)); box(104, 16, 98.5f, 2, 0.9f, 0.9f, RGB(90,90,100)); box(74, 11, 98.5f, 0.03f, 5, 0.03f, RGB(40,40,45)); box(74, 5.8f, 98.5f, 2.2f, 0.2f, 0.5f, RGB(180,70,50));
+    for (int k = 0; k < 4; k++) wallB(62 + k * 2, 100 + k, 72 + k * 2, 101 + k, 0.5f, RGB(178,76,52));
+    static const int ac[8][2] = {{60,40},{68,40},{76,40},{100,80},{100,86},{60,90},{34,64},{84,108}};
+    for (int k = 0; k < 8; k++) { int x = ac[k][0], z = ac[k][1]; wallB(x, z, x + 4, z + 3, 1.4f, RGB(196,200,210)); deco(x + 0.3f, z - 0.02f, x + 3.7f, z, 0.3f, 1.1f, RGB(80,84,96)); }
+    sign3d(97, 4.6f, 68.6f, 1, 0.34f, "SKYLINE", RGB(255,240,220));
+    crate(108, 34); crate(34, 108); barrel(58.5f, 58.5f, RGB(60,110,170)); barrel(86.5f, 86.5f, RGB(200,80,40));
+    startAt(72, 52);
+    addChest(46, 0, 94); addChest(100, 0, 50); addChest(48, 0, 48); addChest(108, 0, 108);
+}
+
+/* ---------- Ice skaters (grown-up figure skaters practising their routines) ---------- */
+static struct { float x, z, yaw, spin; } skater[12];
+static void skaterPlace(float t) {
+    for (int i = 0; i < 12; i++) {
+        float dir = i & 1 ? 1 : -1, w = (0.16f + i % 4 * 0.025f) * dir, a = t * w + i * 0.83f;
+        float rx_ = 8 + i % 5 * 4.4f, rz = 7 + i % 4 * 5.2f;
+        float x = 72 + cosf(a) * rx_, z = 72 + sinf(a) * rz;
+        float tw = fmodf(t + i * 3.7f, 11);                              /* now and then: a pirouette */
+        skater[i].spin = tw < 1.6f ? sinf(tw / 1.6f * PI) : 0;
+        skater[i].yaw = atan2f(-sinf(a) * rx_ * dir, cosf(a) * rz * dir) + (tw < 1.6f ? tw * 12 : 0);
+        skater[i].x = x; skater[i].z = z;
+    }
+}
+static void drawSkaters(float t, float px, float pz) {
+    static const unsigned dress[6] = {RGB(235,60,130), RGB(60,160,235), RGB(150,90,220), RGB(40,190,160), RGB(240,240,250), RGB(220,50,60)};
+    static const unsigned hair[4] = {RGB(90,55,35), RGB(30,25,30), RGB(225,185,100), RGB(160,70,40)};
+    static const unsigned skin[3] = {RGB(248,206,176), RGB(196,140,104), RGB(120,82,60)};
+    for (int i = 0; i < 12; i++) {
+        float dx = skater[i].x - px, dz = skater[i].z - pz, d2 = dx * dx + dz * dz;
+        sides = d2 < 100 ? 10 : (d2 < 600 ? 6 : 4);
+        unsigned d = dress[i % 6], s = skin[i % 3], h = hair[i % 4], tights = shade(s, 0.82f);
+        float glide = sinf(t * 2.6f + i), sp = skater[i].spin, arms = 0.5f + 0.35f * sp;
+        model(skater[i].x, skater[i].z, skater[i].yaw);
+        for (int e = -1; e <= 1; e += 2) {
+            float lift = e > 0 ? fmaxf(0, glide) * 0.3f * (1 - sp) : 0, back = e > 0 ? -lift * 1.6f : 0;
+            box(e * 0.11f, 0.05f + lift, back + 0.02f, 0.012f, 0.03f, 0.17f, RGB(210,215,230));                  /* blade */
+            box(e * 0.11f, 0.16f + lift, back, 0.065f, 0.085f, 0.11f, RGB(250,250,252));                          /* boot */
+            tube(e * 0.11f, 0.22f + lift, back, 0.055f, e * 0.1f, 0.95f, 0, 0.09f, 1, tights);
+        }
+        tube(0, 1.1f, 0, 0.17f, 0, 0.78f, 0, 0.34f + sp * 0.14f, 0.85f, d);                                    /* skirt */
+        tube(0, 1.05f, 0, 0.16f, 0, 1.55f, 0, 0.19f, 0.7f, d);
+        tube(0, 1.55f, 0, 0.07f, 0, 1.64f, 0, 0.065f, 1, s);
+        ball(0, 1.78f, 0, 0.155f, s);
+        ball(0, 1.83f, -0.045f, 0.165f, h); ball(0, 1.82f, -0.2f, 0.08f, h);
+        for (int e = -1; e <= 1; e += 2) {
+            float y = 1.45f + (sp > 0.3f ? sp * 0.55f : e * glide * 0.1f);
+            tube(e * 0.19f, 1.47f, 0, 0.06f, e * (0.19f + arms * (1 - sp * 0.7f)), y, 0.05f, 0.045f, 1, d);
+            ball(e * (0.21f + arms * (1 - sp * 0.7f)), y, 0.05f, 0.05f, s);
+            box(e * 0.055f, 1.8f, 0.148f, 0.018f, 0.014f, 0.006f, RGB(30,30,40));
+        }
+    }
 }
 static void playAsZombie(void) {
     for (int i = 0; i < 6; i++) light(i & 1 ? 92 : 52, 46 + i / 2 * 26, 15, RGB(255,140,50));
@@ -1210,49 +1866,112 @@ static void playAsZombie(void) {
         for (int k = 0; k < 4; k++) T(x + 0.8f + (k & 1) * 3.4f,0.45f,z - 0.1f + (k / 2) * 2.2f, x + 1 + (k & 1) * 3.4f,0.45f,z - 0.1f + (k / 2) * 2.2f, 0.45f, RGB(20,20,22)); shadow(x + 2.5f, z + 1, 4); }
     addChest(72, 0, 72); addChest(52, 0, 110); addChest(92, 0, 34);
 }
-static void lavaChairs(void) {
-    for (int i = 0; i < 9; i++) light(46 + i % 3 * 26, 46 + i / 3 * 26, 18, RGB(255,90,20));
-    field(RGB(75,42,35), RGB(55,32,30), 0.55f, RGB(50,30,28), 3);
-    for (int c = 0; c < 9; c++) { float x = 40 + c * 8; for (int z = -20; z < 164; z += 2) { float u = x + sinf(z * 0.13f + c) * 2.5f, v = x + sinf((z + 2) * 0.13f + c) * 2.5f; if (c == 4) continue;
-            float a[3] = {u - 0.7f, 0.03f, z}, b[3] = {u + 0.7f, 0.03f, z}, d[3] = {v + 0.7f, 0.03f, z + 2}, e[3] = {v - 0.7f, 0.03f, z + 2}; model(0, 0, 0); quad(a, b, d, e, z % 6 ? RGB(255,120,20) : RGB(255,200,50)); } }
-    for (int i = 0; i < 12; i++) { float x = 46 + i % 4 * 17, z = 62 + i / 4 * 17; solid(x - 1, z - 1, x + 1, z + 1, 0.9f); model(0, 0, 0); shadow(x, z, 2.5f);
-        for (int k = 0; k < 5; k++) { float a = k * 1.2566f; T(x,0.3f,z, x + cosf(a) * 1.3f,0.25f,z + sinf(a) * 1.3f, 0.12f, RGB(60,62,70)); O(x + cosf(a) * 1.35f,0.18f,z + sinf(a) * 1.35f, 0.18f, RGB(25,25,28)); }
-        T(x,0.3f,z, x,0.9f,z, 0.16f, RGB(170,175,185)); blob(x, 1, z, 0.95f, 0.18f, hue[i % 5]); T(x,1,z + 0.8f, x,2,z + 1, 0.12f, RGB(60,62,70)); blob(x, 2.3f, z + 1, 0.85f, 0.8f, hue[i % 5]);
-        for (int s = -1; s <= 1; s += 2) T(x + s * 0.95f,1.5f,z - 0.4f, x + s * 0.95f,1.5f,z + 0.7f, 0.1f, RGB(40,42,48)); }
-    for (int i = 0; i < 30; i++) { float x = 32 + i * 37 % 80, z = 32 + (i < 15 ? i % 3 : 78 + i % 3); model(0, 0, 0); blob(x, 0, z, 1.5f + i % 3, 1 + i % 4, RGB(60,40,38)); }
-    addChest(72, 0, 88); addChest(34, 0, 110); addChest(110, 0, 34);
-}
 #undef K
 #undef S
 #undef O
 #undef T
+/* ---------- Festival ---------- */
+static const int festBpm[4] = {150, 136, 140, 124};
+static volatile int fbeatSong;
+static void person(float x, float y, float z, unsigned top, unsigned skin, int up) {
+    box(x, 0.45f + y, z, 0.2f, 0.45f, 0.13f, RGB(35,35,55)); box(x, 1.2f + y, z, 0.3f, 0.32f, 0.17f, top); box(x, 1.71f + y, z, 0.17f, 0.18f, 0.17f, skin);
+    if (up) box(x + 0.36f, 1.75f + y, z, 0.07f, 0.4f, 0.07f, skin);
+}
+static void festDraw(float t, int song, float px, float pz) {
+    static const unsigned top[6] = {RGB(255,60,140), RGB(40,210,255), RGB(250,220,50), RGB(130,255,120), RGB(240,240,240), RGB(170,90,255)};
+    static const unsigned skin[3] = {RGB(235,185,150), RGB(190,135,100), RGB(120,82,60)};
+    float beat = t * festBpm[song] / 60.0f, ph = beat - floorf(beat), kick = expf(-ph * 5);
+    int ib = (int)beat;
+    model(0, 0, 0);
+    for (int i = 0; i < 200; i++) {
+        float x = 50 + (i % 20) * 2.3f + (i * 37 % 17) * 0.07f, z = 68 + (i / 20) * 2.8f + (i * 53 % 11) * 0.1f;
+        float dx = x - px, dz = z - pz;
+        if (fabsf(x - 72) < 2.5f || dx * dx + dz * dz < 1.6f || dx * dx + dz * dz > 2000) continue;
+        float y = fabsf(sinf((beat + (i % 5) * 0.06f) * PI)) * 0.28f;
+        person(x, y, z, top[i % 6], skin[i % 3], (i + ib / 8) % 3 == 0);
+    }
+    for (int i = 0; i < 24; i++) {                                    /* LED wall: a bouncing spectrum */
+        float h = 0.5f + 4.5f * fabsf(sinf(beat * 0.7f + i * 0.9f) * cosf(i * 0.37f + t * 2.1f)) * (0.4f + kick * 0.6f);
+        box(56.6f + i * 1.34f, 2.6f + h / 2, 108.6f, 0.55f, h / 2, 0.08f, top[(i / 4 + ib / 4) % 6]);
+    }
+    for (int s = 0; s < 2; s++) for (int k = 0; k < 4; k++) {          /* speaker cones pump */
+        float x = s ? 92 : 52, y = 0.9f + k * 1.4f, r = 0.45f + kick * 0.14f;
+        box(x, y, 97.85f - kick * 0.1f, r, r * 0.8f, 0.06f, RGB(60,62,75));
+        box(x, y, 97.75f - kick * 0.14f, r * 0.45f, r * 0.4f, 0.06f, RGB(20,20,26));
+    }
+    person(72 + sinf(beat * PI * 0.5f) * 0.3f, 1.4f + kick * 0.1f, 103.2f, RGB(30,30,38), skin[0], ib & 1);   /* the DJ */
+    box(72, 2.2f, 102.4f, 2.0f, 0.55f, 0.35f, RGB(30,26,46)); box(72, 2.35f, 102.02f, 1.8f, 0.12f, 0.02f, top[ib % 6]);
+    for (int k = 0; k < 10; k++) {                                     /* lasers */
+        float x = 54 + k * 4, a = sinf(beat * 0.45f + k * 0.7f) * 18;
+        tube(x, 10.6f, 100, 0.04f, x + a, 0.4f + ((k + ib / 2) & 1) * 9, 56, 0.12f, 1, top[(k + ib / 4) % 6]);
+    }
+    for (int i = 0; i < 12; i++) {                                     /* big wheel */
+        float a = t * 0.18f + i * PI / 6, x = 110 + cosf(a) * 0.01f, y = 14 + sinf(a) * 11, z = 96 + cosf(a) * 11;
+        box(x, y - 0.6f, z, 0.6f, 0.5f, 0.7f, top[i % 6]);
+        float p[3] = {110, 14, 96}, q[3] = {110, 14 + 0.12f, 96}, r[3] = {110, y + 0.12f, z}, e[3] = {110, y, z};
+        quad(p, q, r, e, RGB(225,230,240));
+        float a2 = a + PI / 6, r2[3] = {110, 14 + sinf(a2) * 11, 96 + cosf(a2) * 11}, r3[3] = {110, r2[1] + 0.2f, r2[2]};
+        quad(e, r, r3, r2, RGB(225,230,240));
+    }
+    if (ib % 32 >= 28 && ph < 0.12f) box(72, 10.5f, 99.5f, 18, 0.6f, 0.1f, RGB(255,255,255));     /* strobe on the build */
+}
+static void stall(float x, float z, unsigned c, const char *name) {
+    wallB(x, z, x + 6, z + 1, 1.1f, RGB(120,84,56));
+    deco(x, z + 3, x + 6, z + 3.2f, 0, 2.6f, c);
+    for (int k = 0; k < 6; k++) deco(x + k, z - 0.6f, x + k + 1, z + 3.4f, 3.0f, 3.2f, k & 1 ? RGB(245,240,230) : c);
+    deco(x, z - 0.5f, x + 0.15f, z - 0.35f, 0, 3, RGB(220,220,220)); deco(x + 5.85f, z - 0.5f, x + 6, z - 0.35f, 0, 3, RGB(220,220,220));
+    sign3d(x + 3, 3.4f, z - 0.6f, 0, 0.22f, name, c);
+}
+static void musicFest(void) {
+    light(72, 100, 34, RGB(255,60,170)); light(52, 80, 22, RGB(50,180,255)); light(92, 80, 22, RGB(170,80,255)); light(72, 56, 26, RGB(255,170,90));
+    field(RGB(75,105,60), RGB(105,85,60), 0.42f, RGB(150,155,170), 1.2f);
+    wallB(54, 100, 90, 110, 1.4f, RGB(40,38,50)); deco(53, 109, 91, 110, 1.4f, 11, RGB(16,14,26));
+    deco(53, 99, 91, 110, 11, 11.4f, RGB(60,62,78));
+    sign3d(72, 8.1f, 108.7f, 0, 0.5f, "NEON TIDE", RGB(255,80,190));
+    for (int s = 0; s < 2; s++) { int x = s ? 90 : 50; wallB(x, 98, x + 4, 102, 6, RGB(22,22,28));
+        model(0, 0, 0); tube(x + 2, 6, 100, 0.2f, x + 2, 11.2f, 100, 0.2f, 1, RGB(170,175,190)); }
+    model(0, 0, 0); tube(52, 11.2f, 100, 0.25f, 92, 11.2f, 100, 0.25f, 1, RGB(170,175,190));
+    for (int k = 0; k < 9; k++) { model(0, 0, 0); blob(56 + k * 4, 10.6f, 100, 0.45f, 0.45f, hue[k % 5]); }
+    stall(34, 44, RGB(235,70,80), "BURGERS"); stall(34, 60, RGB(60,170,230), "DRINKS"); stall(104, 44, RGB(240,180,50), "NOODLES"); stall(104, 60, RGB(130,210,100), "MERCH");
+    /* entrance arch */
+    wallB(60, 40, 62, 42, 6, RGB(60,50,110)); wallB(82, 40, 84, 42, 6, RGB(60,50,110)); deco(60, 40, 84, 42, 6, 7.6f, RGB(60,50,110));
+    sign3d(72, 6.3f, 39.9f, 0, 0.24f, "NEON TIDE FEST", RGB(90,240,255));
+    for (int i = 0; i < 10; i++) { float x = i & 1 ? 100 : 44, z = 70 + i / 2 * 8; if (i < 2) continue;    /* camp tents */
+        x = i & 1 ? 104 : 36; model(0, 0, 0); tube(x, 0, z, 2.4f, x, 2.6f, z, 0.1f, 1, hue[i % 5]); solid((int)x - 1, (int)z - 1, (int)x + 1, (int)z + 1, 2.6f); }
+    for (int k = 0; k < 14; k++) { float x = 36 + k * 5.6f; model(0, 0, 0); tube(x, 0, 36, 0.06f, x, 5, 36, 0.06f, 1, RGB(220,220,220));
+        float a[3] = {x, 5, 36}, b[3] = {x + 1.8f, 4.5f, 36}, c[3] = {x, 3.9f, 36}; quad(a, b, c, c, hue[k % 5]); }
+    for (int k = 0; k < 9; k++) glowPool(56 + k * 4, 64 + (k % 3) * 12, 5, RGBA(120 + k % 3 * 60,60,220,50));
+    model(0, 0, 0); tube(110, 0, 90, 0.5f, 110, 14, 96, 0.3f, 1, RGB(200,205,220)); tube(110, 0, 102, 0.5f, 110, 14, 96, 0.3f, 1, RGB(200,205,220));
+    solid(110, 89, 111, 91, 3); solid(110, 101, 111, 103, 3);
+    startAt(72, 46);
+    addChest(72, 1.4f, 104); addChest(32, 0, 108); addChest(108, 0, 34);
+}
 static void load(int m, GLuint vbo) {
     map = mapId = m; memset(height, 0, sizeof(height)); memset(wallC, 0, sizeof(wallC)); memset(roofH, 0, sizeof(roofH)); probe = 0;
     buf = sbuf; cap = 900000; nv = shadN = spillN = chestN = liftN = carN = planeN = 0; memset(isBike, 0, sizeof(isBike));
-    minX = 0.5f; lampN = 0; clubX = clubZ = -1000; srand(7);
+    forgeX = -100; lavaN = 0; ownStart = 0; trainX = -999; minX = 0.5f; lampN = 0; clubX = clubZ = -1000; srand(7);
     startX = 52; startZ = 52;   /* Miami only */
     if (m == 0) { minX = -13.5f; city(); }
     else if (m == 1) trampolinePark();
-    else if (m == 2) moonMap();
+    else if (m == 2) emberton();
+    else if (m == 5) highTide();
+    else if (m == 11) terminus();
+    else if (m == 12) dustwater();
+    else if (m == 13) derrick();
+    else if (m == 15) skyline();
     else if (m == 3) catMap();
-    else if (m == 4) spaceStation();
-    else if (m == 5) aquarium();
+    else if (m == 4) iceRink();
     else if (m == 6) pinball();
     else if (m == 7) rollerRink();
     else if (m == 8) toyStore();
     else if (m == 9) musicFest();
     else if (m == 10) candyLand();
-    else if (m == 11) baggageClaim();
-    else if (m == 12) laundromat();
-    else if (m == 13) trexMap();
-    else if (m == 14) escalatorMap();
-    else if (m == 15) balloonMap();
     else if (m == 16) playAsZombie();
-    else if (m == 17) lavaChairs(); else neonalley();
+    else neonalley();
     if (m == 8) car(70, 54, RGB(235,45,60));
-    if (m) { startX = 72; startZ = 52; while (startZ < 120 && height[(int)startX][(int)startZ] > 0.5f) startZ++; }
+    if (m && !ownStart) { startX = 72; startZ = 52; while (startZ < 120 && height[(int)startX][(int)startZ] > 0.5f) startZ++; }
     static const float bikes[8][2] = {{47,55},{66,52},{40,100},{44,76},{77,10},{60,44},{0,0},{0,0}};
-    if (m < 6 && m != 4) { addBike(bikes[m][0], bikes[m][1]); addBike(bikes[m][0] + (m == 4 ? -12 : 2), bikes[m][1]); }
+    if (m == 0 || m == 1 || m == 3) { addBike(bikes[m][0], bikes[m][1]); addBike(bikes[m][0] + (m == 4 ? -12 : 2), bikes[m][1]); }
     worldN = nv;
     memcpy(sbuf + nv, spill, spillN * sizeof(Vert)); nv += spillN;
     memcpy(sbuf + nv, shad, shadN * sizeof(Vert)); nv += shadN;
@@ -1267,20 +1986,20 @@ static void sky(float px, float pz) {
     static const float Y[4] = {-10, 12, 55, 160};
     static const unsigned SKY[19][4] = {{RGB(255,150,110),RGB(187,110,98),RGB(97,57,82),RGB(30,18,70)},
         {RGB(45,40,70),RGB(35,31,56),RGB(21,19,37),RGB(12,10,24)},
-        {RGB(12,12,26),RGB(8,8,19),RGB(3,3,10),RGB(0,0,4)},
+        {RGB(200,80,40),RGB(120,45,40),RGB(60,24,34),RGB(22,10,20)},
         {RGB(255,200,150),RGB(205,179,165),RGB(139,151,185),RGB(90,130,200)},
         {RGB(14,14,40),RGB(9,9,30),RGB(4,4,17),RGB(0,0,8)},
-        {RGB(30,100,140),RGB(21,76,111),RGB(11,44,73),RGB(3,20,45)},
+        {RGB(200,236,255),RGB(140,210,250),RGB(80,165,235),RGB(40,110,210)},
         {RGB(80,30,110),RGB(59,22,86),RGB(31,11,54),RGB(10,4,30)},
         {RGB(110,40,110),RGB(81,30,89),RGB(43,17,61),RGB(15,8,40)},
         {RGB(255,225,190),RGB(217,211,205),RGB(167,193,225),RGB(130,180,240)},
         {RGB(250,130,110),RGB(187,98,104),RGB(103,56,96),RGB(40,25,90)},
         {RGB(255,200,225),RGB(223,197,232),RGB(181,193,242),RGB(150,190,250)},
-        {RGB(190,200,215),RGB(160,173,192),RGB(120,137,162),RGB(90,110,140)},
-        {RGB(200,225,235),RGB(170,202,221),RGB(130,172,203),RGB(100,150,190)},
-        {RGB(230,170,110),RGB(182,152,122),RGB(118,128,138),RGB(70,110,150)},
+        {RGB(214,222,236),RGB(180,196,224),RGB(128,154,204),RGB(84,112,176)},
+        {RGB(255,214,160),RGB(232,190,160),RGB(150,170,200),RGB(80,140,210)},
+        {RGB(245,160,90),RGB(210,120,90),RGB(130,90,110),RGB(60,60,110)},
         {RGB(200,205,215),RGB(164,172,189),RGB(116,128,155),RGB(80,95,130)},
-        {RGB(190,230,255),RGB(148,197,244),RGB(92,153,230),RGB(50,120,220)},
+        {RGB(255,170,140),RGB(230,140,170),RGB(130,110,190),RGB(50,60,140)},
         {RGB(110,150,90),RGB(83,115,76),RGB(47,69,58),RGB(20,35,45)},
         {RGB(200,60,20),RGB(152,43,17),RGB(88,21,13),RGB(40,5,10)},
         {RGB(70,30,90),RGB(49,21,66),RGB(23,11,35),RGB(3,3,12)}};
@@ -1296,10 +2015,10 @@ static void sky(float px, float pz) {
             for (int v = 0; v < 6; v++)
                 local(p[o[v]][0], p[o[v]][1], p[o[v]][2], C[o[v] < 2 ? k : k + 1]);
         }
-    for (int i = 0; i < (map == 0 || map == 2 || map == 4 ? 70 : 0); i++)        /* stars */
+    for (int i = 0; i < (map == 0 || map == 2 || map == 4 || map == 9 ? 70 : 0); i++)        /* stars */
         { float a = i * 2.4f, y = 90 + i * 37 % 60, q = 0.35f + (i % 3) * 0.15f, x = cosf(a) * 190, z = sinf(a) * 190;
           local(x - q, y, z, RGB(235,225,255)); local(x + q, y, z, RGB(235,225,255)); local(x, y + q * 2, z, RGB(235,225,255)); }
-    for (int i = 0; i < (map == 1 || map == 2 || map == 4 || map == 18 ? 0 : 14); i++) {                  /* soft streaked clouds */
+    for (int i = 0; i < (map == 1 || map == 4 || map == 18 ? 0 : 14); i++) {                  /* soft streaked clouds */
         float a = i * 1.7f, y = 30 + i * 13 % 35, w = 0.13f + (i % 4) * 0.04f;
         float l[3] = {cosf(a - w) * 195, y, sinf(a - w) * 195}, t[3] = {cosf(a) * 195, y + 3.5f, sinf(a) * 195};
         float r[3] = {cosf(a + w) * 195, y, sinf(a + w) * 195}, d[3] = {cosf(a) * 195, y - 1.5f, sinf(a) * 195};
@@ -1389,14 +2108,11 @@ static void rect(float x, float y, float w, float h, unsigned c) {
     add(x, y, 0, c); add(x + w, y + h, 0, c); add(x, y + h, 0, c);
 }
 static void text(float x, float y, float s, const char *t, unsigned c) {
-    static const char *keys = "0123456789ACDEGLMOPRSTVWFIQUN<>BHJKXYZ";
-    static const int font[] = {075557,026227,071747,071717,055711,074717,074757,071111,075757,075717,
-        025755,034443,065556,074747,034553,044447,057755,025552,065644,065655,034216,072222,055552,055775,074744,072227,025563,055557,065555,012421,042124,065656,055755,011152,055655,055255,055222,071247};
     for (; *t; t++, x += 4 * s) {
-        const char *k = strchr(keys, *t);
+        const char *k = strchr(fontKeys, *t);
         if (!k) continue;
         for (int i = 0; i < 15; i++)
-            if (font[k - keys] >> (14 - i) & 1) rect(x + (i % 3) * s, y + (i / 3) * s, s, s, c);
+            if (fontBits[k - fontKeys] >> (14 - i) & 1) rect(x + (i % 3) * s, y + (i / 3) * s, s, s, c);
     }
 }
 static void number(float x, float y, float s, int v, unsigned c) {
@@ -1405,13 +2121,12 @@ static void number(float x, float y, float s, int v, unsigned c) {
     text(x, y, s, t + i, c);
 }
 
-typedef struct { float x, z, yaw, t, hit, atk, die, y; int hp; float tx, tz; int kind, counted; /* kind: 0 walker 1 runner 2 brute */ } Zombie;
+typedef struct { float x, z, yaw, t, hit, atk, die, y; int hp; float tx, tz; int kind, counted; float lx, lz, check, strict; int stuck; /* kind: 0 walker 1 runner 2 brute */ } Zombie;
 static Zombie zed[MAXZ];
 
 static int mannequin;
 static int bikini;                      /* club swimwear (adult dancers) */
 static float dance;                     /* raises arms for clubbers */
-static int sides = 20;                   /* fewer for distant zombies */
 /* Smooth-lit tapered tube from a to b. depth squashes the cross-section. */
 static void tube(float ax, float ay, float az, float ar, float bx, float by, float bz, float br,
                  float depth, unsigned c) {
@@ -1510,19 +2225,10 @@ static void zombie(const Zombie *e, int i) {
     if (glam) { hair = RGB(255,225,140); wear = RGB(225,20,60); legs = RGB(55,85,150); shoes = RGB(250,250,250); }
     if (bikini) { wear = outfits[k % 4]; legs = skin; }
     if (mannequin) skin = wear = legs = shoes = hair = RGB(228,205,175);
-    if (map == 2) { wear = legs = RGB(235,238,245); shoes = RGB(150,155,170); hair = wear; }
     if (e->hit > 0) skin = wear = legs = RGB(255,255,255);
     float w = sinf(e->t * 7), x = sinf(e->t * 3.5f) * 0.05f, b = man ? 1.2f : 1;  /* build */
-    model(e->x, e->z, e->yaw); oy = e->y + (map == 2 && e->hp > 0 ? fabsf(sinf(e->t * 2)) * 0.45f : 0);
+    model(e->x, e->z, e->yaw); oy = e->y;
     tall = (e->kind == 2 ? 1.22f : 1) * (e->hp > 0 ? 1 : fmaxf(0.08f, e->die / 0.6f));
-    if (map == 2) {                                   /* helmet rim, visor, air pack */
-        box(0, 1.99f, 0.1f, 0.22f, 0.05f, 0.22f, RGB(235,238,245));
-        box(0, 1.56f, 0.1f, 0.2f, 0.04f, 0.2f, RGB(255,150,40));
-        box(0, 1.82f, -0.12f, 0.2f, 0.2f, 0.05f, RGB(235,238,245));
-        for (int s = -1; s <= 1; s += 2) box(s * 0.21f, 1.8f, 0.12f, 0.03f, 0.18f, 0.2f, RGB(235,238,245));
-        box(0, 1.91f, 0.32f, 0.19f, 0.035f, 0.02f, RGB(255,200,60));
-        box(0, 1.3f, -0.22f, 0.22f, 0.3f, 0.13f, RGB(170,175,190));
-    }
     if (e->kind == 2) { b *= 1.45f; wear = shade(wear, 0.55f); }
     for (int s = -1; s <= 1; s += 2) {
         float step = w * s * 0.18f, arm = w * s * 0.07f - (dance == 0 && i % 3 == s + 1 ? 0.22f : 0), l = s * 0.11f, a = s * 0.25f * b + x;
@@ -1616,6 +2322,143 @@ static void zombie(const Zombie *e, int i) {
     tall = 1;
 }
 
+/* ---------- Rounds and zombie behaviour ---------- */
+static int wave = 1, left, lastOne;
+static float spawnT;
+static int roundSize(int w) { return w == 1 ? 7 : 8 + w * 6; }                 /* 20, 26, 32 ... */
+static int roundCap(int w) { int c = w == 1 ? 6 : 10 + w * 3; return c > MAXZ ? MAXZ : c; }
+static float roundGap(int w) { return w == 1 ? 1.4f : fmaxf(0.12f, 0.6f - w * 0.06f); }
+static float roundSpeed(int w) { return w == 1 ? 2.1f : fminf(5.1f, 3.0f + (w - 2) * 0.35f); }
+
+/* pick a clear, reachable spot away from the player; returns 0 if none found this frame */
+static int spawnSpot(float px, float pz, float *x, float *z) {
+    float nearest = map ? 12 : 18;
+    for (int k = 0; k < 60; k++) {
+        float a = 2 + rand() % 140 + 0.5f, b = 2 + rand() % 140 + 0.5f;
+        float d = (a - px) * (a - px) + (b - pz) * (b - pz);
+        probe = 0;
+        if (d < nearest * nearest || d > (k < 40 ? 38 * 38 : 70 * 70)) continue;
+        if (!flow[(int)a][(int)b] || under(a, b) != 0 || onLava(a, b)) continue;
+        *x = a; *z = b;
+        return 1;
+    }
+    return 0;
+}
+/* next cell along the path, never cutting a corner; 0 if this cell has no path */
+static int flowNext(float x, float z, float *tx, float *tz) {
+    int cx = x, cz = z;
+    if (cx < 1 || cz < 1 || cx >= G - 1 || cz >= G - 1) return 0;
+    int bx = cx, bz = cz, best = flow[cx][cz] ? flow[cx][cz] : 1 << 30;
+    const int d[4][2] = {{1,0},{-1,0},{0,1},{0,-1}};
+    for (int i = 0; i < 4; i++) {
+        int u = cx + d[i][0], v = cz + d[i][1];
+        if (flow[u][v] && flow[u][v] < best) { best = flow[u][v]; bx = u; bz = v; }
+    }
+    if (bx == cx && bz == cz) return 0;
+    *tx = bx + 0.5f; *tz = bz + 0.5f;
+    if ((bx != cx && fabsf(z - (cz + 0.5f)) > 0.19f) || (bz != cz && fabsf(x - (cx + 0.5f)) > 0.19f)) {
+        *tx = cx + 0.5f; *tz = cz + 0.5f;                       /* line up in the middle of this cell first */
+    }
+    return 1;
+}
+static float biteX, biteZ;
+/* moves, spawns and attacks; returns damage done to the player this frame */
+static float zombiesUpdate(float px, float py, float pz, float dt, int frame, int canBite, int *aliveOut) {
+    int alive = 0, standing = 0;
+    float bitten = 0;
+    for (int i = 0; i < MAXZ; i++) standing += zed[i].hp > 0;
+    lastOne = left == 0 && standing == 1;
+    spawnT -= dt;
+    for (int i = 0; i < MAXZ; i++) {
+        Zombie *e = &zed[i];
+        if (e->hp <= 0) {
+            e->die -= dt;
+            if (e->die > 0) continue;
+            if (left > 0 && spawnT <= 0 && standing < roundCap(wave)) {
+                float x, z;
+                if (!spawnSpot(px, pz, &x, &z)) continue;
+                memset(e, 0, sizeof(*e));
+                e->x = x; e->z = z; e->kind = wave > 3 && rand() % 9 == 0 ? 2 : (wave > 1 && rand() % 4 == 0 ? 1 : 0);
+                e->hp = e->kind == 2 ? 3 * (4 + wave) : (e->kind == 1 ? 2 + wave / 2 : 3 + wave);
+                e->tx = px; e->tz = pz; e->atk = 0.5f; e->lx = x; e->lz = z;
+                e->t = rand() % 100; left--; standing++; spawnT = roundGap(wave);
+            }
+            continue;
+        }
+        alive++;
+        probe = e->y;
+        e->y += (under(e->x, e->z) - e->y) * fminf(1, dt * 12);
+        e->t += dt; e->hit -= dt; e->atk -= dt; e->strict -= dt;
+        float tx = e->tx, tz = e->tz, dx = px - e->x, dz = pz - e->z;
+        float dist = sqrtf(dx * dx + dz * dz) + 0.001f;
+        probe = e->y;
+
+        /* stuck? follow the path cell by cell; still stuck, come back somewhere better */
+        if ((e->check += dt) >= 0.8f) {
+            float moved = (e->x - e->lx) * (e->x - e->lx) + (e->z - e->lz) * (e->z - e->lz);
+            int pathless = !flow[(int)e->x][(int)e->z];
+            if (dist > 3 && (moved < 0.5f || pathless)) { e->stuck++; e->strict = 4; }
+            else if (e->strict <= 0) e->stuck = 0;
+            e->check = 0; e->lx = e->x; e->lz = e->z;
+            float x, z;
+            if ((e->stuck >= 4 || dist > 75) && spawnSpot(px, pz, &x, &z)) {
+                e->x = e->lx = x; e->z = e->lz = z; e->y = 0; e->stuck = 0; e->strict = 0; e->tx = px; e->tz = pz;
+                continue;
+            }
+        }
+        if (e->strict > 0 && flowNext(e->x, e->z, &tx, &tz)) {
+            e->tx = tx; e->tz = tz;
+        } else if ((frame + i) % 6 == 0) {          /* re-plan a few times a second */
+            tx = px; tz = pz;
+            float side = (i % 5 - 2) * fminf(4, dist * 0.25f);             /* fan out to surround */
+            float ox2 = px - dz / dist * side, oz2 = pz + dx / dist * side;
+            if (dist > 5 && clearLine(e->x, e->z, ox2, oz2)) { tx = ox2; tz = oz2; }
+            else if (!clearLine(e->x, e->z, px, pz) && e->x >= 0 && flow[(int)e->x][(int)e->z]) {
+                int cx = e->x, cz = e->z;                      /* walk the path ahead, aim at the furthest visible cell */
+                for (int n = 0; n < 12; n++) {
+                    int bx = cx, bz = cz;
+                    for (int a = -1; a <= 1; a++)
+                        for (int c = -1; c <= 1; c++) {
+                            int u = cx + a, v = cz + c;
+                            if (u < 0 || v < 0 || u >= G || v >= G || !flow[u][v] || flow[u][v] >= flow[bx][bz]) continue;
+                            if (a && c && (!flow[u][cz] || !flow[cx][v])) continue;
+                            bx = u; bz = v;
+                        }
+                    if (bx == cx && bz == cz) break;
+                    cx = bx; cz = bz;
+                    if (n < 2 || clearLine(e->x, e->z, cx + 0.5f, cz + 0.5f)) { tx = cx + 0.5f; tz = cz + 0.5f; }
+                }
+            }
+            e->tx = tx; e->tz = tz;
+        }
+        if (dist < 2.5f && fabsf(py - e->y) < 1) { tx = px; tz = pz; }
+        float mx = tx - e->x, mz = tz - e->z, ml = sqrtf(mx * mx + mz * mz) + 0.001f;
+        float reachT = ml; mx /= ml; mz /= ml;
+        if (e->strict <= 0)
+            for (int j = 0; j < MAXZ; j++) {                              /* don't stack up */
+                float ax = e->x - zed[j].x, az = e->z - zed[j].z, q = ax * ax + az * az;
+                if (j != i && zed[j].hp > 0 && q < 2.2f && q > 0.001f) { mx += ax / q * 0.45f; mz += az / q * 0.45f; }
+            }
+        float turn = atan2f(mx, mz) - e->yaw;
+        while (turn > PI) turn -= 2 * PI;
+        while (turn < -PI) turn += 2 * PI;
+        e->yaw += turn * fminf(1, dt * (e->strict > 0 ? 20 : 9));
+        float v = roundSpeed(wave) * (0.92f + (i % 5) * 0.04f) * (e->kind == 1 ? 1.3f : (e->kind == 2 ? 0.85f : 1));
+        v = fminf(v, 6.2f);
+        if (lastOne) v = wave == 1 ? 5.6f : 7.6f;                     /* the straggler sprints */
+        float s = v * dt;
+        if (e->strict > 0) s = fminf(s, reachT);
+        if (dist * dist > 1.4f || fabsf(py - e->y) >= 1) {
+            float yaw_ = e->strict > 0 ? atan2f(mx, mz) : e->yaw;
+            walk(&e->x, &e->z, e->y, sinf(yaw_) * s, cosf(yaw_) * s);
+        } else if (canBite && e->atk <= 0) {
+            bitten += e->kind == 2 ? 30 : 14;
+            e->atk = 0.9f; biteX = e->x; biteZ = e->z;
+        }
+    }
+    *aliveOut = alive;
+    return bitten;
+}
 static void clubbers(float t, float d2) {
     static const struct { float x, z, yaw; int who; } c[7] = {{12.5f,7,-PI/2,3}, {4,11.5f,PI,4},
         {8,11.5f,PI,8}, {9,10.5f,-2.4f,7}, {5,4,-1.2f,0}, {7,7,-2,2}, {5,7,1,6}};
@@ -1691,7 +2534,8 @@ static void draw(const Vert *base, int first, int count) {
 
 /* ---------- Gun skins: each face is split into small shimmering facets ---------- */
 static int skin;                        /* 0 steel, 1 gold, 2 diamond */
-static float clockT;
+static int upg[5];
+static int near_forge(float x, float z) { return (x - forgeX) * (x - forgeX) + (z - forgeZ) * (z - forgeZ) < 9; }
 static void skinBox(float x, float y, float z, float hx, float hy, float hz, unsigned base) {
     box(x, y, z, hx, hy, hz, base);
     if (!skin) return;
@@ -1734,6 +2578,56 @@ static void skinBox(float x, float y, float z, float hx, float hy, float hz, uns
     }
 }
 
+/* ---------- Map picker with a picture for every map ---------- */
+#define MAPS 17
+static const int ids[MAPS] = {0,2,5,11,12,13,15,4,9,6,1,3,7,8,10,16,18};
+static const char *mapName[MAPS] = {"MIAMI","EMBERTON","HIGH TIDE","TERMINUS","DUSTWATER","DERRICK","SKYLINE","ICE RINK","FESTIVAL",
+    "PINBALL","TRAMPOLINE","CATS","ROLLER","TOYS","CANDY","ZOMBIE","NEON ALLEY"};
+static void tri2(float ax, float ay, float bx, float by, float cx, float cy, unsigned c) { add(ax, ay, 0, c); add(bx, by, 0, c); add(cx, cy, 0, c); }
+static void dot(float x, float y, float r, unsigned c) {
+    for (int i = 0; i < 10; i++) { float a = i * PI / 5, b = a + PI / 5; tri2(x, y, x + cosf(a) * r, y + sinf(a) * r, x + cosf(b) * r, y + sinf(b) * r, c); }
+}
+/* each icon lives in an 88 x 62 tile */
+static void icon(int m, float x, float y) {
+    static const unsigned back[MAPS] = {RGB(240,110,130), RGB(90,30,35), RGB(90,180,240), RGB(150,170,215), RGB(235,180,120), RGB(215,125,80), RGB(120,100,185),
+        RGB(150,210,245), RGB(50,20,80), RGB(30,18,60), RGB(45,50,80), RGB(110,70,80), RGB(90,45,120), RGB(110,175,215), RGB(255,185,210), RGB(70,30,30), RGB(12,12,38)};
+    unsigned white = RGB(245,248,255), black = RGB(25,20,30), gold = RGB(255,205,60), pink = RGB(255,70,160), cyan = RGB(60,230,255), red = RGB(225,55,55);
+    rect(x, y, 88, 62, back[m]);
+#define R(a,b,w,h,c) rect(x + (a), y + (b), w, h, c)
+#define T3(a,b,c_,d,e,f,col) tri2(x + (a), y + (b), x + (c_), y + (d), x + (e), y + (f), col)
+    switch (m) {
+    case 0: dot(x + 62, y + 24, 14, gold); R(0,44,88,18,RGB(60,40,90)); R(23,22,5,24,black); T3(25,20,6,28,22,16,black); T3(25,20,46,28,30,16,black); T3(25,20,12,12,28,14,black); T3(25,20,40,10,22,14,black); break;
+    case 1: R(0,42,88,20,RGB(60,40,42)); T3(4,42,24,18,44,42,RGB(120,75,55)); R(52,22,22,20,RGB(110,90,85)); T3(48,22,63,8,78,22,RGB(60,30,35)); T3(0,52,30,46,56,58,RGB(255,130,20)); T3(30,46,56,58,88,48,RGB(255,190,50)); break;
+    case 2: R(0,42,88,20,RGB(30,95,150)); T3(10,34,80,34,66,48,white); T3(10,34,66,48,22,48,white); R(30,24,30,10,white); R(36,16,16,8,white); R(34,27,22,3,RGB(60,110,170)); R(46,6,2,10,black); break;
+    case 3: T3(0,44,22,10,46,44,RGB(100,110,135)); T3(14,22,22,10,30,22,white); R(0,50,88,4,RGB(70,55,50)); R(10,26,60,22,red); T3(70,26,82,48,70,48,red); for (int k = 0; k < 4; k++) R(15 + k * 13,30,9,8,white); for (int k = 0; k < 4; k++) dot(x + 18 + k * 15, y + 49, 4, black); break;
+    case 4: dot(x + 66, y + 16, 10, gold); R(0,44,88,18,RGB(175,120,80)); R(20,18,6,32,RGB(50,120,70)); R(10,24,10,5,RGB(50,120,70)); R(10,14,5,14,RGB(50,120,70)); R(26,30,10,5,RGB(50,120,70)); R(31,20,5,14,RGB(50,120,70)); R(50,30,24,18,RGB(160,70,50)); T3(46,30,62,20,78,30,RGB(100,60,50)); break;
+    case 5: R(0,50,88,12,RGB(130,90,60)); T3(30,50,42,8,46,8,black); T3(42,8,46,8,58,50,black); for (int k = 0; k < 4; k++) R(34 + k, 42 - k * 9, 20 - k * 2, 2, black); R(39,5,10,5,gold); R(6,38,22,12,red); R(62,40,18,10,RGB(60,110,140)); break;
+    case 6: for (int k = 0; k < 6; k++) { float h = 16 + (k * 7 % 5) * 7; R(4 + k * 14, 62 - h, 11, h, RGB(45,50,90)); R(7 + k * 14, 66 - h, 3, 3, gold); } R(46,6,2,22,gold); R(26,8,46,3,gold); R(30,11,1,12,black); break;
+    case 7: R(0,44,88,18,white); T3(30,10,42,10,44,36,white); T3(30,10,44,36,28,36,white); T3(28,30,62,34,62,42,white); T3(28,30,62,42,28,42,white); R(30,10,13,4,pink); R(26,46,40,3,RGB(90,100,125)); R(34,42,3,5,black); R(54,42,3,5,black); break;
+    case 8: R(16,42,56,20,black); for (int k = 0; k < 9; k++) { float h = 8 + (k * 11 % 7) * 4; R(18 + k * 6, 40 - h, 4, h, k & 1 ? cyan : pink); } T3(4,0,10,0,40,42,RGB(150,80,230)); T3(84,0,78,0,48,42,RGB(150,80,230)); for (int k = 0; k < 8; k++) dot(x + 8 + k * 10.5f, y + 58, 5, black); break;
+    case 9: T3(14,62,26,4,62,4,RGB(110,40,110)); T3(14,62,62,4,74,62,RGB(110,40,110)); dot(x + 34, y + 20, 6, gold); dot(x + 54, y + 20, 6, gold); dot(x + 44, y + 30, 6, pink); dot(x + 50, y + 42, 4, white); T3(22,52,26,48,40,57,red); T3(66,52,62,48,48,57,red); break;
+    case 10: R(8,40,72,7,RGB(235,120,30)); R(14,42,60,3,black); R(12,47,4,13,white); R(72,47,4,13,white); dot(x + 44, y + 12, 6, gold); R(40,17,9,13,gold); R(31,17,9,3,gold); R(49,17,9,3,gold); R(37,30,4,8,gold); R(48,30,4,8,gold); break;
+    case 11: dot(x + 44, y + 36, 20, RGB(230,135,50)); T3(26,28,28,6,42,18,RGB(230,135,50)); T3(62,28,60,6,46,18,RGB(230,135,50)); dot(x + 36, y + 32, 4, RGB(140,255,90)); dot(x + 52, y + 32, 4, RGB(140,255,90)); R(35,29,2,7,black); R(51,29,2,7,black); T3(40,41,48,41,44,46,pink); break;
+    case 12: T3(26,8,46,8,48,38,white); T3(26,8,48,38,26,38,white); T3(30,30,66,36,66,44,white); T3(30,30,66,44,26,44,white); for (int k = 0; k < 3; k++) dot(x + 32 + k * 14, y + 50, 6, pink); R(26,8,21,4,cyan); break;
+    case 13: dot(x + 44, y + 40, 17, RGB(165,110,70)); dot(x + 44, y + 20, 12, RGB(175,120,78)); dot(x + 33, y + 10, 6, RGB(165,110,70)); dot(x + 55, y + 10, 6, RGB(165,110,70)); dot(x + 44, y + 24, 5, RGB(235,205,165)); dot(x + 39, y + 17, 2, black); dot(x + 49, y + 17, 2, black); break;
+    case 14: R(42,30,4,30,white); dot(x + 44, y + 24, 18, red); dot(x + 44, y + 24, 12, white); dot(x + 44, y + 24, 7, red); R(8,52,72,10,RGB(120,70,40)); break;
+    case 15: R(0,48,88,14,black); dot(x + 44, y + 28, 17, RGB(120,185,100)); R(34,40,20,10,RGB(120,185,100)); dot(x + 37, y + 26, 5, black); dot(x + 51, y + 26, 5, black); dot(x + 38, y + 26, 2, red); dot(x + 52, y + 26, 2, red); R(38,42,12,3,black); break;
+    default: R(6,8,24,54,RGB(30,28,60)); R(58,14,24,48,RGB(30,28,60)); R(12,16,14,4,pink); R(64,22,4,18,cyan); R(10,30,18,3,cyan); R(32,50,24,2,pink); R(34,55,20,2,cyan); dot(x + 44, y + 16, 7, white); break;
+    }
+#undef R
+#undef T3
+}
+static void drawMenu(int pick) {
+    text(300, 24, 12, "VICE DEAD", RGB(255,60,150));
+    rect(0, 352, 960, 192, RGBA(16,5,34,205));
+    text(480 - (strlen(mapName[pick]) * 24 - 6) / 2.0f, 362, 6, mapName[pick], RGB(255,220,100));
+    for (int i = 0; i < MAPS; i++) {
+        float x = i < 9 ? 24 + i * 103 : 75 + (i - 9) * 103, y = i < 9 ? 400 : 470;
+        if (i == pick) rect(x - 4, y - 4, 96, 70, RGB(255,255,255));
+        icon(i, x, y);
+    }
+    text(392, 100, 4, "CROSS START", RGB(255,255,255));
+}
 /* ---------- Game ---------- */
 int main(void) {
     vglInitExtended(0x100000, 960, 544, 0x1000000, SCE_GXM_MULTISAMPLE_4X);
@@ -1744,6 +2638,7 @@ int main(void) {
     sceKernelStartThread(th, 0, NULL);
     int gun = 0, paused = 0, choice = 0, mags[5], res[5];
     float hitX = 0, hitZ = 0, hitT = 0;     /* where the last damage came from */
+    int sprinting = 0;
     float shield = 0, gx3 = 0, gy3 = 0, gz3 = 0, vx3 = 0, vy3 = 0, vz3 = 0, fuse = 0;
     float ride = 0; int up = 0, at = -1;
     int fly = 0; float hx = -7, hy = 0, hz = 60, hyaw = 0, rotor = 0, bombT = 0;
@@ -1753,6 +2648,7 @@ int main(void) {
     GLuint vbo;
     glGenBuffers(1, &vbo);
     load(0, vbo);
+    
     int menu = 1, pick = 0, drive = -1;
     const GLfloat fog[4] = {0.75f, 0.32f, 0.55f, 1};
     glFogi(GL_FOG_MODE, GL_EXP2);
@@ -1760,27 +2656,27 @@ int main(void) {
     glFogfv(GL_FOG_COLOR, fog);
     static const GLfloat fogs[19][4] = {{1.00f,0.59f,0.43f,1},
         {0.18f,0.16f,0.27f,1},
-        {0.05f,0.05f,0.10f,1},
+        {0.78f,0.31f,0.16f,1},
         {1.00f,0.78f,0.59f,1},
         {0.05f,0.05f,0.16f,1},
-        {0.12f,0.39f,0.55f,1},
+        {0.78f,0.93f,1.00f,1},
         {0.31f,0.12f,0.43f,1},
         {0.43f,0.16f,0.43f,1},
         {1.00f,0.88f,0.75f,1},
         {0.98f,0.51f,0.43f,1},
         {1.00f,0.78f,0.88f,1},
-        {0.75f,0.78f,0.84f,1},
-        {0.78f,0.88f,0.92f,1},
-        {0.90f,0.67f,0.43f,1},
+        {0.84f,0.87f,0.93f,1},
+        {1.00f,0.84f,0.63f,1},
+        {0.96f,0.63f,0.35f,1},
         {0.78f,0.80f,0.84f,1},
-        {0.75f,0.90f,1.00f,1},
+        {1.00f,0.67f,0.55f,1},
         {0.43f,0.59f,0.35f,1},
         {0.78f,0.24f,0.08f,1},
         {0.27f,0.12f,0.35f,1}};
 
     float px = 52, pz = 52, py = 0, vy = 0, yaw = 0, pitch = 0, health, hurt, cool, reload;
-    float spawnT, recoil = 0, marker = 0, bob = 0;
-    int wave, left, score, frame = 0, dead = 0, restart = 1;
+    float recoil = 0, marker = 0, bob = 0;
+    int score, frame = 0, dead = 0, restart = 1;
     unsigned prev = 0;
     float fps = 60;
     SceUInt64 last = sceKernelGetProcessTimeWide();
@@ -1795,14 +2691,14 @@ int main(void) {
                 plane[i].x = plane[i].hx; plane[i].z = plane[i].hz; plane[i].h = PI / 2; plane[i].y = plane[i].v = 0;
                 /* stampPlane removed */
             }
-            streak = strikes = blood = 0; banner = 0; memset(part, 0, sizeof(part));
+            streak = strikes = blood = 0; banner = 0; memset(upg, 0, sizeof(upg)); sprinting = 0; memset(part, 0, sizeof(part));
             riding = chair = 0; svx = svz = svy = 0;
             if (map == 99) { yaw = PI; pitch = 0; }
             fly = 0; hy = 0; hyaw = 0; ride = 0; shield = 0;
             hx = map == 0 ? -7 : -999; hz = map == 0 ? 60 : (map == 1 ? 94 : 103); meds = 1; nades = 2; fuse = boom = 0; py = 0; lastWave = 1;
             mags[0] = 30; res[0] = 180; mags[1] = 40; res[1] = 240; mags[2] = 100; res[2] = 300; mags[3] = 20; res[3] = 80; mags[4] = 1; res[4] = 6;
-            gun = paused = 0; hitT = 0; wave = 1; left = map == 99 ? 0 : 8; score = dead = restart = 0;
-            pathfind(px, pz);
+            gun = paused = 0; hitT = 0; wave = 1; left = map == 6 || map == 9 ? 0 : roundSize(1); score = dead = restart = 0;
+            pathfind(px, pz); pinReset();
         }
         SceUInt64 now = sceKernelGetProcessTimeWide();
         float dt = fminf((now - last) / 1000000.0f, 0.05f);
@@ -1814,6 +2710,11 @@ int main(void) {
         sceCtrlPeekBufferPositive(0, &pad, 1);
         unsigned hit = pad.buttons & ~prev;
         if (paused || dead) music = 0;
+        static int fsel;
+        if (!menu && !paused && map == 9 && (hit & (SCE_CTRL_SELECT | SCE_CTRL_RIGHT | SCE_CTRL_LEFT))) {
+            fsel = (fsel + (hit & SCE_CTRL_LEFT ? 3 : 1)) % 4; hit &= ~(SCE_CTRL_LEFT | SCE_CTRL_RIGHT);
+        }
+        fsong = map == 9 && !paused ? fsel : -1;
         prev = pad.buttons;
         float lx = (pad.lx - 128) / 127.0f, ly = (pad.ly - 128) / 127.0f;
         float rx = (pad.rx - 128) / 127.0f, ry = (pad.ry - 128) / 127.0f;
@@ -1824,9 +2725,8 @@ int main(void) {
         int alive = 0;
 
         if (menu) {
-            /* maps trimmed — Miami only */
-            int step = (hit & (SCE_CTRL_RIGHT | SCE_CTRL_DOWN)) ? 1 : (hit & (SCE_CTRL_LEFT | SCE_CTRL_UP)) ? 18 : 0;
-            if (step) { pick = (pick + step) % 19; load(pick, vbo); restart = 1; play(S_CLICK); }
+            int step = hit & SCE_CTRL_RIGHT ? 1 : (hit & SCE_CTRL_LEFT ? MAPS - 1 : (hit & SCE_CTRL_DOWN ? 9 : (hit & SCE_CTRL_UP ? MAPS - 9 : 0)));
+            if (step) { pick = (pick + step) % MAPS; load(ids[pick], vbo); restart = 1; play(S_CLICK); }
             if (hit & (SCE_CTRL_CROSS | SCE_CTRL_START)) { menu = 0; restart = 1; }
             music = engVol = 0;
         } else if (dead) {
@@ -1848,6 +2748,7 @@ int main(void) {
                 else if (choice == 5) break;
             }
         } else if (hit & SCE_CTRL_START) { paused = 1; choice = 0; }
+        else if (map == 6) { pinUpdate(pad.buttons, hit, dt); music = engVol = 0; }
         else {
             /* look: squared response for fine aiming */
             if (drive >= 0 || (riding && gear == 3)) {        /* right stick looks around the cockpit */
@@ -1856,24 +2757,40 @@ int main(void) {
             } else lookA = lookP = 0;
             yaw -= rx * fabsf(rx) * (aim ? 1.4f : 3.2f) * dt;
             pitch = fminf(1.2f, fmaxf(-1.2f, pitch - ry * fabsf(ry) * (aim ? 1.0f : 2.2f) * dt));
-            float sp = (pad.buttons & SCE_CTRL_CIRCLE) && !aim ? 11 : (aim ? 2.5f : 5);
+            /* double flick the left stick forward to run; it holds until you let go of the stick */
+            {
+                static int rest = 1;
+                static float lastFlick = -9, idle;
+                if (ly > -0.35f) rest = 1;
+                else if (rest && ly < -0.7f) {
+                    rest = 0;
+                    if (clockT - lastFlick < 0.4f) sprinting = 1;
+                    lastFlick = clockT;
+                }
+                idle = lx == 0 && ly == 0 ? idle + dt : 0;
+                if (idle > 0.2f || aim || drive >= 0 || fly) sprinting = 0;
+            }
+            float sp = ((pad.buttons & SCE_CTRL_CIRCLE) || sprinting) && !aim ? 8.5f : (aim ? 2.5f : 5);
             float fx = sinf(yaw), fz = cosf(yaw);
             if (ride <= 0 && drive < 0 && !fly && !riding && !chair) {
                 float mx = (-fx * ly - fz * lx) * sp, mz = (-fz * ly + fx * lx) * sp;
                 static float gvx, gvz;
-                if (map == 7) {                                  /* roller skates: build speed, then glide */
-                    float k = fminf(1, (fabsf(lx) + fabsf(ly) > 0 ? 1.8f : 0.5f) * dt), ox0 = px, oz0 = pz;
+                if (map == 7 || map == 4) {                      /* roller skates: build speed, then glide */
+                    float k = fminf(1, (fabsf(lx) + fabsf(ly) > 0 ? 1.8f : 0.5f) * (map == 4 ? 0.5f : 1) * dt), ox0 = px, oz0 = pz;
                     gvx += (mx * 1.35f - gvx) * k; gvz += (mz * 1.35f - gvz) * k;
                     walk(&px, &pz, py, gvx * dt, gvz * dt);
                     if (px == ox0) gvx *= -0.3f;                 /* bump off walls */
                     if (pz == oz0) gvz *= -0.3f;
                 } else { gvx = gvz = 0; walk(&px, &pz, py, mx * dt, mz * dt); }
-                if (map == 14 && pz >= 40 && pz < 62 && py <= under(px, pz) + 0.05f) {
-                    if (px > 60 && px < 68) walk(&px, &pz, py, 0, 1.8f * dt);
-                    if (px > 76 && px < 84) walk(&px, &pz, py, 0, -1.8f * dt);
-                }
             }
             bob += (fabsf(lx) + fabsf(ly)) * sp * dt * 1.6f;
+            if (map == 4) {
+                skaterPlace(clockT);
+                for (int i = 0; i < 12; i++) {
+                    float dx = px - skater[i].x, dz = pz - skater[i].z, d = sqrtf(dx * dx + dz * dz);
+                    if (d < 0.8f && d > 0.01f) walk(&px, &pz, py, dx / d * (0.8f - d), dz / d * (0.8f - d));
+                }
+            }
             probe = py;
             if (ride <= 0 && !fly && !riding && !chair && (hit & SCE_CTRL_CROSS) && py <= under(px, pz) + 0.01f) vy = map == 2 ? 5.0f : 4.5f;
             vy -= (map == 2 ? 3.2f : 13) * dt; py += vy * dt;
@@ -2003,6 +2920,9 @@ int main(void) {
                 float *v = &cars[drive].v, *a = &cars[drive].yaw;
                 float gas = (pad.buttons & SCE_CTRL_RTRIGGER ? 1 : 0) - (pad.buttons & SCE_CTRL_LTRIGGER ? 1 : 0);
                 int bike = isBike[drive], drift = (pad.buttons & SCE_CTRL_CIRCLE) && fabsf(*v) > 7;
+                static int bikeEngine = 0;
+                if (bike && (hit & (SCE_CTRL_LEFT | SCE_CTRL_RIGHT))) { bikeEngine = (bikeEngine + (hit & SCE_CTRL_LEFT ? 2 : 1)) % 3; play(S_CLICK); }
+                engType = bike ? bikeEngine : 0;
                 if (hit & SCE_CTRL_TRIANGLE) carFP = !carFP;
                 *v += gas * (gas * *v < 0 ? 28 : (bike ? 15 : 11)) * dt; *v *= 1 - (gas ? 0.25f : 1.2f) * dt - (drift ? 0.2f * dt : 0);
                 *v = fminf(bike ? 27 : 22, fmaxf(-7, *v));
@@ -2020,12 +2940,12 @@ int main(void) {
                 if (hit & SCE_CTRL_SQUARE) {
                     for (int s = -1; s <= 1; s += 2) {
                         float x = px + s * cosf(yaw) * 1.8f, z = pz - s * sinf(yaw) * 1.8f;
-                        if (under(x, z) < 0.55f) { px = x; pz = z; drive = -1; *v = 0; engVol = 0; break; }
+                        if (under(x, z) < 0.55f) { px = x; pz = z; drive = -1; *v = 0; engVol = 0; engType = 0; break; }
                     }
                 }
                 hit = 0;
             } else {
-                engVol = 0;
+                engVol = 0; engType = 0;
                 int chestHere = 0;
                 for (int i = 0; i < chestN; i++)
                     if (!chest[i].open && (chest[i].x-px)*(chest[i].x-px) + (chest[i].z-pz)*(chest[i].z-pz) < 4) chestHere = 1;
@@ -2108,7 +3028,8 @@ int main(void) {
             static const float fireRate[5] = {0.11f, 0.065f, 0.08f, 0.35f, 1.2f};
             static const int dmg[5] = {2, 1, 2, 4, 12};
             static const int shot[5] = {S_RIFLE, S_MP7, S_RIFLE, S_MP7, S_RIFLE};
-            int size = magSize[gun];
+            static const int bigMag[5] = {45, 60, 150, 30, 2};
+            int size = upg[gun] ? bigMag[gun] : magSize[gun];
             if (hit & SCE_CTRL_TRIANGLE) { gun = (gun + 1) % 5; reload = 0; cool = 0.25f; play(S_CLICK); }
             else if (reload > 0) {
                 reload -= dt;
@@ -2118,7 +3039,7 @@ int main(void) {
                 }
             } else if (((hit & SCE_CTRL_SQUARE) || mags[gun] == 0) && mags[gun] < size && res[gun] > 0) {
                 reload = reloadTime[gun]; play(S_RELOAD);
-            } else if (map != 99 && drive < 0 && !fly && (pad.buttons & SCE_CTRL_RTRIGGER) && cool <= 0 && mags[gun] > 0) {
+            } else if (map != 9 && drive < 0 && !fly && (pad.buttons & SCE_CTRL_RTRIGGER) && cool <= 0 && mags[gun] > 0) {
                 mags[gun]--; cool = fireRate[gun]; recoil = 1;
                 play(shot[gun]);
                 float dx = fx * cosf(pitch), dy = sinf(pitch), dz = fz * cosf(pitch);
@@ -2141,100 +3062,70 @@ int main(void) {
                         reach = t; best = e; head = y > (e->kind == 2 ? 1.95f : 1.6f);
                     }
                 }
-                {   unsigned tc = gun == 3 ? RGB(80,255,120) : RGB(255,210,110);       /* tracer and sparks */
+                {   unsigned tc = upg[gun] ? RGB(200,100,255) : gun == 3 ? RGB(80,255,120) : RGB(255,210,110);       /* tracer and sparks */
                     for (float d = 2.5f; d < reach; d += 2.5f) emit(px + dx*d, 1.62f + py + dy*d, pz + dz*d, 1, 0, tc, 0, 0.07f, 0.035f);
                     if (reach < 59) emit(px + dx*reach, 1.7f + py + dy*reach, pz + dz*reach, 8, 3, tc, 8, 0.3f, 0.045f);
                 }
                 if (gun >= 3) {              /* RPG: big blast, ray gun: small splash */
                     float d = fmaxf(0, reach - 0.3f);
-                    score += explode(px + dx * d, 1.7f + py + dy * d, pz + dz * d, gun == 4 ? 6 : 2, gun == 4 ? 30 : 3);
+                    score += explode(px + dx * d, 1.7f + py + dy * d, pz + dz * d, gun == 4 ? 6 : 2, (gun == 4 ? 30 : 3) * (upg[gun] ? 3 : 1));
                     if (gun == 4) play(S_BOOM);
                 }
                 if (best && best->hp > 0) {
-                    best->hp -= (head ? 3 : 1) * dmg[gun]; best->hit = 0.08f; marker = 0.12f; play(S_THWIP);
+                    best->hp -= (head ? 3 : 1) * dmg[gun] * (upg[gun] ? 3 : 1); best->hit = 0.08f; marker = 0.12f; play(S_THWIP);
                     if (best->hp <= 0) { best->die = 0.6f; score += head ? 100 : 60; if (gun != 4) res[gun] += 5; }
                 }
                 pitch += (gun == 2 ? 0.4f : (gun == 4 ? 1.8f : (gun ? 0.6f : 1.0f))) * (aim ? 0.004f : 0.01f);
             }
 
-            /* zombies: spawn, path to player, attack */
+            /* zombies: kill effects, then spawn, path to player, attack */
             if (++frame % 10 == 0) pathfind(px, pz);
-            spawnT -= dt;
             for (int i = 0; i < MAXZ; i++) {
                 Zombie *e = &zed[i];
-                if (e->hp <= 0) {
-                    if (!e->counted && e->die > 0) {           /* neon burst on a kill */
-                        static const unsigned neon[3] = {RGB(255,50,170), RGB(40,230,255), RGB(180,90,255)};
-                        e->counted = 1; streak++;
-                        emit(e->x, e->y + 1.2f, e->z, 28, 4, neon[i % 3], 6, 0.8f, 0.07f);
-                        if (streak == 10) { streak = 0; strikes = 7; strikeT = 0.8f; banner = 2.5f; play(S_DING); }
-                    }
-                    e->die -= dt;
-                    if (e->die > 0) continue;
-                    if (left > 0 && spawnT <= 0) {
-                        float x = 1 + rand() % 142, z = 1 + rand() % 142;
-                        float d = (x - px) * (x - px) + (z - pz) * (z - pz);
-                        probe = 0;
-                        if (floorAt(x, z) == 0 && flow[(int)x][(int)z] && d > (map ? 196 : 400) && d < 2500) {
-                            e->counted = 0; e->x = x; e->z = z; e->y = 0; e->kind = wave > 4 && rand() % 8 == 0 ? 2 : (wave > 2 && rand() % 4 == 0 ? 1 : 0);
-                            e->hp = e->kind == 2 ? 3 * (4 + wave) : (e->kind == 1 ? 2 + wave / 2 : 4 + wave);
-                            e->tx = px; e->tz = pz; e->hit = 0; e->atk = 0.5f;
-                            e->t = rand() % 100; left--; spawnT = 0.5f;
-                        }
-                    }
-                    continue;
-                }
-                alive++;
-                probe = e->y;
-                e->y += (under(e->x, e->z) - e->y) * fminf(1, dt * 12);
-                e->t += dt; e->hit -= dt; e->atk -= dt;
-                float tx = e->tx, tz = e->tz, dx = px - e->x, dz = pz - e->z;
-                float dist = sqrtf(dx * dx + dz * dz) + 0.001f;
-                probe = e->y;
-                if ((frame + i) % 6 == 0) {          /* re-plan a few times a second */
-                tx = px; tz = pz;
-                float side = (i % 5 - 2) * fminf(5, dist * 0.3f);              /* fan out to surround */
-                float ox2 = px - dz / dist * side, oz2 = pz + dx / dist * side;
-                if (dist > 4 && clearLine(e->x, e->z, ox2, oz2)) { tx = ox2; tz = oz2; }
-                else if (!clearLine(e->x, e->z, px, pz) && e->x >= 0 && flow[(int)e->x][(int)e->z]) {
-                    int cx = e->x, cz = e->z;                      /* walk the path ahead, aim at the furthest visible cell */
-                    for (int n = 0; n < 12; n++) {
-                        int bx = cx, bz = cz;
-                        for (int a = -1; a <= 1; a++)
-                            for (int c = -1; c <= 1; c++) {
-                                int u = cx + a, v = cz + c;
-                                if (u < 0 || v < 0 || u >= G || v >= G || !flow[u][v] || flow[u][v] >= flow[bx][bz]) continue;
-                                if (a && c && (!flow[u][cz] || !flow[cx][v])) continue;
-                                bx = u; bz = v;
-                            }
-                        if (bx == cx && bz == cz) break;
-                        cx = bx; cz = bz;
-                        if (n < 2 || clearLine(e->x, e->z, cx + 0.5f, cz + 0.5f)) { tx = cx + 0.5f; tz = cz + 0.5f; }
-                    }
-                }
-                e->tx = tx; e->tz = tz;
-                }
-                if (dist < 2.5f) { tx = px; tz = pz; }
-                float mx = tx - e->x, mz = tz - e->z, ml = sqrtf(mx * mx + mz * mz) + 0.001f;
-                mx /= ml; mz /= ml;
-                for (int j = 0; j < MAXZ; j++) {                              /* don't stack up */
-                    float ax = e->x - zed[j].x, az = e->z - zed[j].z, q = ax * ax + az * az;
-                    if (j != i && zed[j].hp > 0 && q < 2.2f && q > 0.001f) { mx += ax / q * 0.55f; mz += az / q * 0.55f; }
-                }
-                float turn = atan2f(mx, mz) - e->yaw;
-                while (turn > PI) turn -= 2 * PI;
-                while (turn < -PI) turn += 2 * PI;
-                e->yaw += turn * fminf(1, dt * 9);
-                float s = fminf(4.2f, 1.5f + wave * 0.25f + (i % 4) * 0.25f) * (0.9f + 0.2f * sinf(e->t * 2.3f + i)) * dt
-                          * (e->kind == 1 ? 1.45f : (e->kind == 2 ? 0.75f : 1));
-                if (dist * dist > 1.4f) walk(&e->x, &e->z, e->y, sinf(e->yaw) * s, cosf(e->yaw) * s);
-                else if (drive < 0 && !fly && fabsf(py - e->y) < 1 && e->atk <= 0) {
-                    { float bite = e->kind == 2 ? 30 : 14, soak = fminf(shield, bite); shield -= soak; health -= bite - soak; streak = 0; }
-                    hurt = 4; e->atk = 0.9f;
-                    hitX = e->x; hitZ = e->z; hitT = 1.2f; play(S_HURT);
+                if (e->hp <= 0 && !e->counted && e->die > 0) {           /* neon burst on a kill */
+                    static const unsigned neon[3] = {RGB(255,50,170), RGB(40,230,255), RGB(180,90,255)};
+                    e->counted = 1; streak++;
+                    emit(e->x, e->y + 1.2f, e->z, 28, 4, neon[i % 3], 6, 0.8f, 0.07f);
+                    if (streak == 10) { streak = 0; strikes = 7; strikeT = 0.8f; banner = 2.5f; play(S_DING); }
                 }
             }
-            if (map != 99 && left == 0 && alive == 0) { wave++; left = 5 + wave * 3; spawnT = 5; res[0] += 90; res[1] += 120; res[2] += 100; res[3] += 20; res[4] += 2; }
+            if (map != 6 && map != 9) {
+                float bite = zombiesUpdate(px, py, pz, dt, frame, drive < 0 && !fly, &alive);
+                if (bite > 0) {
+                    float soak = fminf(shield, bite); shield -= soak; health -= bite - soak; streak = 0;
+                    hurt = 4; hitX = biteX; hitZ = biteZ; hitT = 1.2f; play(S_HURT);
+                }
+            }
+            /* lava burns */
+            if (lavaN && drive < 0 && !fly && py < 0.1f && onLava(px, pz)) {
+                health -= 22 * dt; hurt = 3;
+                if (frame % 12 == 0) { play(S_HURT); emit(px, 0.2f, pz, 8, 2, RGB(255,130,30), -1, 0.6f, 0.08f); }
+            }
+            /* the express */
+            if (map == 11) {
+                float before = trainT;
+                trainT = fmodf(trainT + dt, 24);
+                if (before < 14 && trainT >= 14) play(S_HORN);
+                if (before < 15.2f && trainT >= 15.2f) play(S_HORN);
+                trainX = trainT > 17 ? -20 + (trainT - 17) * 48 : -999;
+                if (trainX > -900) {
+                    float front = trainX, back = trainX - 69;
+                    if (px < front && px > back && fabsf(pz - 72) < 1.9f && py < 2.5f && drive < 0 && !fly) { health -= 75; shield = 0; hurt = 4; pz = pz < 72 ? 69 : 75; play(S_HURT); }
+                    for (int i = 0; i < MAXZ; i++)
+                        if (zed[i].hp > 0 && zed[i].x < front && zed[i].x > back && fabsf(zed[i].z - 72) < 1.9f) { zed[i].hp = 0; zed[i].die = 0.6f; score += 60; }
+                }
+            }
+            /* the forge: pay once to upgrade the gun in your hands */
+            if (near_forge(px, pz) && (hit & SCE_CTRL_SQUARE)) {
+                hit &= ~SCE_CTRL_SQUARE;
+                if (!upg[gun] && score >= 1500) {
+                    score -= 1500; upg[gun] = 1; reload = 0;
+                    static const int full[5] = {45, 60, 150, 30, 2}, extra[5] = {270, 360, 450, 120, 12};
+                    mags[gun] = full[gun]; res[gun] = extra[gun]; play(S_DING); play(S_BOOM);
+                    emit(px, 1.5f, pz, 60, 5, RGB(190,90,255), 2, 1.2f, 0.1f);
+                } else play(S_CLICK);
+            }
+            if (map != 6 && map != 9 && left == 0 && alive == 0) { wave++; left = roundSize(wave); spawnT = 4; res[0] += 90; res[1] += 120; res[2] += 100; res[3] += 20; res[4] += 2; }
             hurt -= dt;
             if (hurt <= 0) health = fmaxf(health, fminf(50, health + 25 * dt));
             if (wave != lastWave) {                  /* chests refill each wave */
@@ -2249,13 +3140,13 @@ int main(void) {
                 music = inside ? 1 : nearby * nearby * 0.9f;
                 tone = inside ? 1 : 0.02f + 0.2f * nearby * nearby;
             }
-            if (health <= 0) dead = 1;
+            if (health <= 0) { dead = 1; health = 0; }
         }
         recoil = fmaxf(0, recoil - dt * 9); marker -= dt;
 
         /* ---------- Render ---------- */
         glDepthMask(GL_TRUE);
-        glClearColor(0.12f, 0.07f, 0.27f, 1);
+        glClearColor(fogs[map][0], fogs[map][1], fogs[map][2], 1);   /* no void below the horizon */
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
         glEnableClientState(GL_VERTEX_ARRAY);
         glEnableClientState(GL_COLOR_ARRAY);
@@ -2267,9 +3158,14 @@ int main(void) {
         int fpv = (drive >= 0 && (carFP || isBike[drive])) || (riding && gear == 3);
         { static const GLfloat redFog[4] = {0.45f, 0.04f, 0.1f, 1};
           glFogfv(GL_FOG_COLOR, blood ? redFog : fogs[map]); }
-        glFogf(GL_FOG_DENSITY, map == 18 ? 0.02f : (map ? 0.006f : 0.011f));
+        glFogf(GL_FOG_DENSITY, map == 18 ? (menu ? 0.008f : 0.02f) : (map == 15 || map == 5 ? 0.004f : (map ? 0.006f : 0.009f)));
         float cx0 = map ? 72 : 52, cz0 = map ? 72 : 52, orbit = clockT * 0.15f;
-        if (menu) gluLookAt(cx0 + sinf(orbit) * 55, 34, cz0 + cosf(orbit) * 55, cx0, 2, cz0, 0, 1, 0);
+        if (map == 6) { float sh = nudgeT > 0 ? sinf(nudgeT * 90) * 0.5f : 0; gluLookAt(72 + sh, 29, camZ - 27, 72 + sh, 0, camZ, 0, 1, 0); }
+        else if (menu && map == 9) gluLookAt(72 + sinf(orbit) * 16, 13, 46, 72, 3, 100, 0, 1, 0);
+        else if (menu && (map == 1 || map == 3 || map == 4 || map == 7 || map == 8)) gluLookAt(72 + sinf(orbit) * 27, 8.5f, 72 + cosf(orbit) * 27, 72, 0.5f, 72, 0, 1, 0);
+        else if (menu && map == 5) gluLookAt(72 + sinf(orbit) * 48, 27, 72 + cosf(orbit) * 48, 72, 0, 72, 0, 1, 0);
+        else if (menu && map == 4) gluLookAt(72 + sinf(orbit) * 27, 8.5f, 72 + cosf(orbit) * 27, 72, 0.5f, 72, 0, 1, 0);
+        else if (menu) gluLookAt(cx0 + sinf(orbit) * 55, 34, cz0 + cosf(orbit) * 55, cx0, 2, cz0, 0, 1, 0);
         else if (fly == 2) gluLookAt(px - sinf(yaw) * 30, py + 11, pz - cosf(yaw) * 30, px, py + 2, pz, 0, 1, 0);
         else if ((riding && gear != 3) || chair) gluLookAt(px - sinf(yaw) * 6, py + 3.2f, pz - cosf(yaw) * 6, px + sinf(yaw) * 3, py + 0.8f, pz + cosf(yaw) * 3, 0, 1, 0);
         else if (fly) gluLookAt(px - sinf(yaw) * 11, py + 5.5f, pz - cosf(yaw) * 11, px, py + 1.2f, pz, 0, 1, 0);
@@ -2279,13 +3175,17 @@ int main(void) {
         nv = 0;
         sky(menu ? cx0 : px, menu ? cz0 : pz);
         int skyN = nv;
+        if (map == 6) pinDraw(clockT);
+        if (map == 9) { sides = 5; festDraw(clockT, fsel, menu ? 72 : px, menu ? 40 : pz); }
+        if (map == 4) { if (menu) skaterPlace(clockT); drawSkaters(clockT, menu ? 72 : px, menu ? 72 : pz); }
+        if (map == 11) drawTrain();
         static Vert zshad[90000];
         int zs = 0;
         for (int i = 0; i < MAXZ; i++) {
             if (zed[i].hp <= 0 && zed[i].die <= 0) continue;
             float dx = zed[i].x - px, dz = zed[i].z - pz, d2 = dx * dx + dz * dz;
             if (nv > 150000 || d2 > 8100 || dx * sinf(yaw) + dz * cosf(yaw) < -3) continue;   /* not visible */
-            sides = d2 < 40 ? 12 : (d2 < 250 ? 8 : 5);
+            sides = d2 < 30 ? 10 : (d2 < 150 ? 7 : (d2 < 600 ? 5 : 4));
             int from = nv;
             zombie(&zed[i], i);
             if (d2 < 250) cast(dbuf, from, nv, zshad, &zs, 90000, zed[i].y);
@@ -2375,6 +3275,11 @@ int main(void) {
                 disc(boomX, boomY + k * 0.35f * boomR, boomZ, r * (1 - k * 0.15f), RGBA(255,170 - k * 20,50, boom * 500));
         }
         model(0, 0, 0);
+        for (int i = 0; i < lavaN; i++) {                              /* molten glow */
+            float a = 45 + 35 * sinf(clockT * 2.3f + i * 1.7f);
+            flat(lava[i][0], lava[i][1], lava[i][2], lava[i][3], 0.06f, RGBA(255,140,30, a));
+        }
+        if (lavaN && !paused && frame % 4 == 0) { int i = rand() % lavaN; emit(lava[i][0] + rand() % 100 * 0.01f * (lava[i][2] - lava[i][0]), 0.1f, lava[i][1] + rand() % 100 * 0.01f * (lava[i][3] - lava[i][1]), 1, 0.5f, RGB(255,150,40), -1.5f, 2, 0.05f); }
         for (int i = 0; i < (map ? 0 : 120); i++) {
             float x = -16 - (i * 47 % 160), z = pz + (i * 31 % 41 - 20) * (1 - x * 0.02f);
             float a = fmaxf(0, sinf(clockT * 2.5f + i * 1.9f));
@@ -2395,12 +3300,6 @@ int main(void) {
                 add(x, y, z, RGBA(150,190,255,0)); add(x + 0.012f, y, z, RGBA(150,190,255,0)); add(x, y + 0.6f, z, RGBA(150,190,255,110));
             }
         }
-        if (map == 14)
-            for (int l = 0; l < 2; l++)
-                for (int k = 0; k < 11; k++) {
-                    float z = 40 + fmodf(k * 2 + (l ? 22 - fmodf(clockT * 1.8f, 22) : clockT * 1.8f), 22), y = 0.3f * ((int)(z - 40) + 1) + 0.03f;
-                    flat(l ? 76.2f : 60.2f, z, l ? 83.8f : 67.8f, z + 0.12f, y, RGBA(255,200,40,200));
-                }
         particles(paused ? 0 : dt, yaw);
         int fxN = nv - fxAt;
 
@@ -2434,6 +3333,7 @@ int main(void) {
         glClear(GL_DEPTH_BUFFER_BIT);
         glLoadIdentity();
         int gunAt = nv;
+        int keepSkin = skin; if (upg[gun]) skin = 2;
         model(0, 0, 0);
         float gx = aim ? 0 : 0.2f;               /* aiming lines the sights up with center */
         float gy = (aim ? -0.1f : -0.22f) - (reload > 0 ? 0.18f : 0) + (aim ? 0 : sinf(bob) * 0.006f);
@@ -2497,6 +3397,7 @@ int main(void) {
             box(gx, gy + 0.04f, gz + 0.05f, 0.015f, 0.015f, 0.04f, black); /* sight */
             muzzle = gz - 0.42f;
         }
+        skin = keepSkin;
         for (int s = -1; s <= 1; s += 2) {       /* two rear posts */
             box(gx + s * 0.022f, gy + 0.077f, gz + 0.12f, 0.007f, 0.023f, 0.008f, black);
             box(gx + s * 0.022f, gy + 0.095f, gz + 0.129f, 0.003f, 0.003f, 0.001f, RGB(60,255,120));
@@ -2514,12 +3415,14 @@ int main(void) {
             box(gx, gy + 0.012f, muzzle, 0.004f, 0.022f, 0.004f, RGB(255,190,90));
             box(gx, gy + 0.012f, muzzle, 0.01f, 0.01f, 0.01f, RGB(255,230,180));
         }
-        if (!menu && drive < 0 && !fly && map != 99) draw(dbuf, gunAt, nv - gunAt);
+        if (!menu && drive < 0 && !fly && map != 6 && map != 9) draw(dbuf, gunAt, nv - gunAt);
         if (!menu && fpv) {          /* snowmobile cockpit */
             int sledAt = nv;
             model(0, 0, 0);
             float turn = lx * 0.07f, shake = sinf(clockT * 40) * 0.004f * fminf(1, (fabsf(svx) + fabsf(svz)) / 8);
             glRotatef(-lookP * 57.3f, 1, 0, 0); glRotatef(-lookA * 57.3f, 0, 1, 0);
+            if (drive >= 0 && isBike[drive]) bikeCockpit(turn, shake);
+            else {
             unsigned red = drive >= 0 ? cars[drive].paint : RGB(225,35,50), black = RGB(30,30,40), steel = RGB(170,175,190);
             box(0, -0.72f + shake, -1.45f, 0.42f, 0.14f, 0.55f, red);
             box(0, -0.575f + shake, -1.45f, 0.07f, 0.008f, 0.55f, RGB(245,245,250));
@@ -2537,6 +3440,7 @@ int main(void) {
             if (drive >= 0 && !isBike[drive]) {              /* car: pillars and roof */
                 for (int k = -1; k <= 1; k += 2) box(k * 1.0f, -0.05f, -1.2f, 0.04f, 0.55f, 0.04f, black);
                 box(0, 0.56f, -1.2f, 1.05f, 0.05f, 0.05f, black); box(0, -0.66f, -1.0f, 1.1f, 0.18f, 0.2f, black);
+            }
             }
             glEnable(GL_DEPTH_TEST);
             draw(dbuf, sledAt, nv - sledAt);
@@ -2556,13 +3460,15 @@ int main(void) {
             add(c[k][0], c[k][1], 0, edge); add(c[j][0], c[j][1], 0, edge); add(in[j][0], in[j][1], 0, clear);
             add(c[k][0], c[k][1], 0, edge); add(in[j][0], in[j][1], 0, clear); add(in[k][0], in[k][1], 0, clear);
         }
-        if (!menu && !dead) {
+        if (!menu && !dead && map != 6) {
             if (banner > 0) text(312, 190, 10, "AIRSTRIKE", RGB(255,200,50));
             if (blood && spawnT > 0) text(284, 200, 10, "BLOOD MOON", RGB(255,40,60));
             if (drive >= 0 || (riding && gear == 3)) number(450, 440, 8, (int)((drive >= 0 ? fabsf(cars[drive].v) : sqrtf(svx*svx + svz*svz)) * 3.6f), RGB(60,240,220));
         }
         unsigned white = RGB(255,255,255), cross = marker > 0 ? RGB(255,60,60) : white;
-        if (!aim || marker > 0) {
+        int shooter = map != 6 && map != 9;
+        if (map != 6) {
+        if (shooter && (!aim || marker > 0)) {
             rect(466, 271, 9, 2, cross); rect(485, 271, 9, 2, cross);
             rect(479, 258, 2, 9, cross); rect(479, 277, 2, 9, cross);
         }
@@ -2585,12 +3491,24 @@ int main(void) {
         rect(26, 484, shield * 2, 14, RGB(60,150,255));
         text(26, 458, 4, "MED", white);   number(80, 458, 4, meds, white);
         text(120, 458, 4, "NADE", white); number(190, 458, 4, nades, white);
-        if (!menu && !dead) {
+        if (!menu && !dead && map != 6) {
             if (fly == 2) text(230, 480, 5, "R POWER  STICK DOWN CLIMB", white);
             else if (fly) text(250, 480, 5, "R UP  L DOWN  X BOMB", white);
             else if (drive < 0 && (px-hx)*(px-hx) + (pz-hz)*(pz-hz) < 12 && fabsf(py - hy) < 1) text(380, 390, 5, "SQUARE FLY", white);
             if (map == 0 && px > clubX + 8.5f && px < clubX + 11 && pz > clubZ + 3 && pz < clubZ + 11)
                 text(320, 420, 5, "SQUARE NEXT TRACK", RGB(255,90,200));
+        }
+        if (!menu && !dead && !paused) {
+            if (drive >= 0 && isBike[drive]) {
+                static const char *en[3] = {"< CLASSIC >", "< TWO STROKE >", "< FOUR STROKE >"};
+                text(480 - strlen(en[engType]) * 8.0f, 500, 4, en[engType], white);
+            }
+            if (sprinting) text(250, 507, 3, "RUN", RGB(255,220,100));
+            if (lastOne && map != 6 && map != 9) text(390, 48, 5, "LAST ONE", RGB(255,60,60));
+            if (near_forge(px, pz) && drive < 0) {
+                if (upg[gun]) text(400, 390, 5, "UPGRADED", RGB(200,130,255));
+                else { text(290, 390, 5, "SQUARE UPGRADE", score >= 1500 ? RGB(200,130,255) : RGB(150,140,160)); number(580, 390, 5, 1500, RGB(255,220,100)); }
+            }
         }
         if (!menu && map == 99) text(245, 505, 4, gear == 1 ? "SKIS  SQUARE RIDE  TRIANGLE GEAR" : (gear == 2 ? "SNOWBOARD  SQUARE RIDE  TRIANGLE GEAR" : "SNOWMOBILE  SQUARE RIDE  TRIANGLE GEAR"), RGB(30,40,80));
         for (int i = 0; i < planeN && !fly && !menu; i++) {
@@ -2600,20 +3518,22 @@ int main(void) {
         if (near >= 0 && !dead) text(420, 340, 6, "OPEN", RGB(255,210,60));
         if (at >= 0 && ride <= 0 && !dead) text(350, 380, 5, "TRIANGLE LIFT", white);
         if (ride > 0.8f && ride < 1.6f) rect(0, 0, 960, 544, RGBA(0,0,0, 200 * (1 - fabsf(ride - 1.2f) / 0.4f)));
+        if (shooter) {
         number(790, 495, 7, mags[gun], mags[gun] > 5 ? white : RGB(255,80,80));
         number(860, 505, 5, res[gun], RGB(190,180,220));
         static const char *gname[5] = {"SCAR", "MP7", "LMG", "RAY", "RPG"};
         text(790, 465, 5, gname[gun], RGB(40,240,200));
-        text(790, 440, 4, skin == 0 ? "STANDARD" : (skin == 1 ? "GOLD" : "DIAMOND"), white);
+        text(790, 440, 4, upg[gun] ? "UPGRADED" : skin == 0 ? "STANDARD" : (skin == 1 ? "GOLD" : "DIAMOND"), white);
         if (reload > 0) text(430, 320, 5, "RELOAD", white);
         text(410, 18, 5, "ROUND", RGB(255,60,170));
         number(528, 18, 5, wave, white);
         number(840, 18, 5, score, RGB(255,220,100));
+        }
         number(175, 18, 3, (int)(fps + 0.5f), RGB(120,255,120));      /* frame rate */
         rect(14, 14, 144, 144, RGBA(10,5,30,150));              /* minimap */
         for (int i = 0; i < G; i += 2)
             for (int j = 0; j < G; j += 2)
-                if (map != 99 && height[i][j] > 2.5f) rect(155 - i, 155 - j, 2, 2, RGBA(170,140,210,170));
+                if (map != 99 && height[i][j] > 2.5f && (height[i][j] < 8.99f || (map != 5 && map != 15))) rect(155 - i, 155 - j, 2, 2, RGBA(170,140,210,170));
         for (int i = 0; i < chestN; i++)
             if (!chest[i].open) rect(155 - chest[i].x, 155 - chest[i].z, 3, 3, RGB(255,200,40));
         for (int i = 0; i < MAXZ; i++)
@@ -2632,7 +3552,8 @@ int main(void) {
                 }
             }
         }
-        if (!menu && !dead && !paused && map != 99 && spawnT > 1.5f) {
+        }
+        if (!menu && !dead && !paused && map != 6 && map != 9 && spawnT > 1.5f) {
             text(352, 120, 9, "ROUND", RGB(255,60,170)); number(550, 120, 9, wave, white);
         }
         if (dead) {
@@ -2653,14 +3574,21 @@ int main(void) {
             }
         }
         if (menu) {
-            static const char *names[19] = {"MIAMI","TRAMPOLINE","MOON","CATS","SPACE","AQUARIUM","PINBALL","ROLLER","TOYS","FESTIVAL","CANDY","BAGGAGE","LAUNDRY","TREX","ESCALATOR","BALLOONS","ZOMBIE","LAVA","NEON ALLEY"};
             nv = hudAt;
-            text(300, 60, 12, "VICE DEAD", RGB(255,60,150));
-            text(358, 160, 5, "CHOOSE MAP", white);
-            rect(300, 420, 360, 60, RGBA(20,5,40,200));
-            text(480 - (strlen(names[pick]) * 28 - 7) / 2.0f, 432, 7, names[pick], RGB(255,220,100));
-            text(260, 438, 6, "<", white); text(690, 438, 6, ">", white);
-            text(390, 505, 4, "CROSS START", white);
+            drawMenu(pick);
+        }
+        if (!menu && !paused && map == 6) {
+            text(20, 20, 5, "SCORE", RGB(255,220,100)); number(20, 52, 6, pscore, white);
+            text(20, 100, 3, "BEST", RGB(90,240,255)); number(90, 100, 3, hiscore, white);
+            text(20, 130, 4, "BALLS", white); number(130, 130, 4, balls, white);
+            text(20, 165, 4, "BONUS X", RGB(255,120,200)); number(150, 165, 4, mult, white);
+            if (msgT > 0) text(480 - strlen(msg) * 12.0f, 70, 6, msg, RGB(255,230,90));
+            text(20, 500, 3, "L AND R FLIP   CROSS LAUNCH   DPAD NUDGE", white);
+            if (balls <= 0) { text(345, 230, 8, "GAME OVER", RGB(255,60,150)); text(340, 300, 4, "CROSS PLAY AGAIN", white); }
+        }
+        if (!menu && !paused && map == 9) {
+            static const char *tr[4] = {"BRAINDANCE", "BUMPY BASS", "TECHNO", "HOUSE"};
+            text(250, 505, 4, "< > CHANGE SONG", white); text(480 - strlen(tr[fsel]) * 12.0f, 462, 6, tr[fsel], RGB(255,220,100));
         }
         draw(dbuf, hudAt, nv - hudAt);
         glDisableClientState(GL_VERTEX_ARRAY);
