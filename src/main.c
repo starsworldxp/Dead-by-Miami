@@ -1,4 +1,4 @@
-/* VICE DEAD - first-person zombie survival, Miami sunset (PS Vita, vitaGL)
+/* MIAMI BY DEAD - first-person zombie survival, Miami sunset (PS Vita, vitaGL)
  * Left stick move (flick forward twice to run) | Right stick look | R fire | L aim | Square reload
  * On a dirt bike: left/right changes the engine sound
  * Cross jump | Circle sprint | Triangle swap gun | D-pad left knife | right skin | up medkit | down grenade
@@ -5784,7 +5784,7 @@ static void icon(int m, float x, float y) {
 #undef R
 #undef T3
 }
-#define GAME_NAME "VICE DEAD"      /* title screen name: capitals, digits and spaces */
+#define GAME_NAME "MIAMI BY DEAD"  /* title screen name: capitals, digits and spaces */
 static void drawMenu(int pick) {
     text(480 - (strlen(GAME_NAME) * 48 - 12) / 2.0f, 24, 12, GAME_NAME, RGB(255,60,150));
     rect(0, 262, 960, 282, RGBA(16,5,34,205));

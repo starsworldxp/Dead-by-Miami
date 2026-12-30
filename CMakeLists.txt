@@ -8,10 +8,11 @@ if(NOT DEFINED CMAKE_TOOLCHAIN_FILE)
   endif()
 endif()
 
-project(DeadNite C CXX)
+project(MiamiByDead C CXX)
 include("$ENV{VITASDK}/share/vita.cmake" REQUIRED)
 
-set(VITA_APP_NAME "DeadNite")
+set(VITA_APP_NAME "Miami by Dead")
+# keep this ID: changing it makes the Vita install a second copy instead of updating
 set(VITA_TITLEID  "DEADNITE1")
 set(VITA_VERSION  "01.00")
 
