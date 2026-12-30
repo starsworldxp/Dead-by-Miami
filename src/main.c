@@ -1,12 +1,14 @@
 /* VICE DEAD - first-person zombie survival, Miami sunset (PS Vita, vitaGL)
  * Left stick move (flick forward twice to run) | Right stick look | R fire | L aim | Square reload
  * On a dirt bike: left/right changes the engine sound
- * Cross jump | Circle sprint | Triangle swap gun | D-pad left/right skin | up medkit | down grenade | Square opens chests | Start pause */
+ * Cross jump | Circle sprint | Triangle swap gun | D-pad left knife | right skin | up medkit | down grenade
+ * Square opens chests, drives and flies | Select torch | Start pause */
 #include <vitaGL.h>
 #include <psp2/ctrl.h>
 #include <psp2/audioout.h>
 #include <psp2/kernel/threadmgr.h>
 #include <psp2/kernel/processmgr.h>
+#include <psp2/power.h>
 #include <math.h>
 #include <stdio.h>
 #include <sys/stat.h>
@@ -4597,7 +4599,7 @@ static void walk(float *x, float *z, float feet, float dx, float dz) {
     if (under(*x, *z + dz) <= feet + 0.55f) *z += dz;
 }
 /* two walkable layers per cell: the floor, and an upper deck if there is one */
-static int layerAt(float x, float z, float y) { float r = roofH[(int)x][(int)z]; return r > 0 && y >= r - 1; }
+static int layerAt(float x, float z, float y) { if (x < 0) return 0; /* the beach is off the grid */ float r = roofH[(int)x][(int)z]; return r > 0 && y >= r - 1; }
 static float floorL(int x, int z, int l) { return l ? roofH[x][z] : height[x][z]; }
 static int openL(int x, int z, int l) { return l ? roofH[x][z] > 0 : (roofH[x][z] <= 0 || roofH[x][z] - height[x][z] >= 2); }
 /* from cell (x,z) on layer l, which layer of (u,v) can be stepped onto with the shortest path? -1 if none */
@@ -4928,7 +4930,7 @@ static float zombiesUpdate(float px, float py, float pz, float dt, int frame, in
         /* stuck? follow the path cell by cell; still stuck, come back somewhere better */
         if ((e->check += dt) >= 0.8f) {
             float moved = (e->x - e->lx) * (e->x - e->lx) + (e->z - e->lz) * (e->z - e->lz);
-            int pathless = !flow[layerAt(e->x, e->z, e->y)][(int)e->x][(int)e->z];
+            int pathless = e->x >= 0 && !flow[layerAt(e->x, e->z, e->y)][(int)e->x][(int)e->z];
             if ((dist > 3 || fabsf(py - e->y) > 1.5f) && (moved < 0.5f || pathless)) { e->stuck++; e->strict = 4; }
             else if (e->strict <= 0) e->stuck = 0;
             e->check = 0; e->lx = e->x; e->lz = e->z;
@@ -5794,11 +5796,55 @@ static void drawMenu(int pick) {
     }
     text(480 - (11 * 16 - 4) / 2.0f, 100, 4, "PRESS START", RGB(255,255,255));
 }
+/* ---------- Saved between plays: best score on every map, and the pause menu settings ---------- */
+#define SAVE_PATH "ux0:data/vicedead/save.bin"
+#define SAVE_ID 0x31534456u                    /* change this if the layout below changes */
+static struct { unsigned id; int best[32], round[32], pin, skin, blocky, fov, weather, mirror, miniRot, look, invert; } sv, svDisk;
+static int fov = 68, lookSpeed = 5, invertY, newBest;
+static int clampi(int v, int lo, int hi) { return v < lo ? lo : (v > hi ? hi : v); }
+static void loadSave(void) {
+    FILE *f = fopen(SAVE_PATH, "rb");
+    if (!f) return;
+    int ok = fread(&sv, sizeof(sv), 1, f) == 1 && sv.id == SAVE_ID;
+    fclose(f);
+    if (!ok) { memset(&sv, 0, sizeof(sv)); return; }
+    svDisk = sv;
+    hiscore = sv.pin; skin = clampi(sv.skin, 0, 2); blocky = sv.blocky != 0; fov = clampi(sv.fov, 56, 96); weather = clampi(sv.weather, 0, 2);
+    mirrorOn = sv.mirror != 0; miniRot = sv.miniRot != 0; lookSpeed = clampi(sv.look, 1, 10); invertY = sv.invert != 0;
+}
+static void writeSave(void) {                  /* only touches the memory card when something changed */
+    sv.id = SAVE_ID; sv.pin = hiscore; sv.skin = skin; sv.blocky = blocky; sv.fov = fov; sv.weather = weather;
+    sv.mirror = mirrorOn; sv.miniRot = miniRot; sv.look = lookSpeed; sv.invert = invertY;
+    if (!memcmp(&sv, &svDisk, sizeof(sv))) return;
+    mkdir("ux0:data", 0777); mkdir("ux0:data/vicedead", 0777);
+    FILE *f = fopen(SAVE_PATH, "wb");
+    if (!f) return;
+    int ok = fwrite(&sv, sizeof(sv), 1, f) == 1;
+    if (fclose(f) == 0 && ok) svDisk = sv;
+}
+static void endRun(int score, int round) {     /* the run is over, however it ended */
+    if (map != 6) {
+        if (score > sv.best[map]) { sv.best[map] = score; newBest = 1; }
+        if (!peaceful(map) && round > sv.round[map]) sv.round[map] = round;
+    }
+    writeSave();
+}
+static void bestHud(int m) {
+    int best = m == 6 ? hiscore : sv.best[m];
+    if (best <= 0) return;
+    text(24, 274, 4, "BEST", RGB(90,240,255)); number(96, 274, 4, best, RGB(255,255,255));
+    if (sv.round[m] > 0) { text(812, 274, 4, "ROUND", RGB(90,240,255)); number(900, 274, 4, sv.round[m], RGB(255,255,255)); }
+}
 /* ---------- Game ---------- */
 int main(void) {
+    scePowerSetArmClockFrequency(444);         /* run the Vita at full speed: apps start slower than this */
+    scePowerSetBusClockFrequency(222);
+    scePowerSetGpuClockFrequency(222);
+    scePowerSetGpuXbarClockFrequency(166);
     vglInitExtended(0x100000, 960, 544, 0x1000000, SCE_GXM_MULTISAMPLE_4X);
     sceCtrlSetSamplingMode(SCE_CTRL_MODE_ANALOG);
 
+    loadSave();
     makeSounds(); makeMusic(); makeAlt();
     SceUID th = sceKernelCreateThread("audio", audioThread, 0x10000100, 0x10000, 0, 0, NULL);
     sceKernelStartThread(th, 0, NULL);
@@ -5808,7 +5854,7 @@ int main(void) {
     float shield = 0, gx3 = 0, gy3 = 0, gz3 = 0, vx3 = 0, vy3 = 0, vz3 = 0, fuse = 0;
     float ride = 0; int up = 0, at = -1;
     int fly = 0; float hx = -7, hy = 0, hz = 60, hyaw = 0, rotor = 0, bombT = 0;
-    int carFP = 0, fov = 68; float lookA = 0, lookP = 0, moveA = 0;
+    int carFP = 0; float aimK = 0, lookA = 0, lookP = 0, moveA = 0;
     int pn = 0, gear = 1, riding = 0, chair = 0; int streak = 0, strikes = 0; float strikeT = 0, banner = 0, showT = 0; float svx = 0, svz = 0, svy = 0, spin = 0;
     int meds = 1, nades = 2, near = -1, lastWave = 1;
     GLuint vbo;
@@ -5846,7 +5892,7 @@ int main(void) {
 
     float px = 52, pz = 52, py = 0, vy = 0, yaw = 0, pitch = 0, health, hurt, cool, reload;
     float recoil = 0, marker = 0, bob = 0;
-    int score, frame = 0, dead = 0, restart = 1;
+    int score = 0, frame = 0, dead = 0, restart = 1;
     unsigned prev = 0;
     float fps = 60;
     SceUInt64 last = sceKernelGetProcessTimeWide();
@@ -5872,7 +5918,7 @@ int main(void) {
             fly = 0; hy = 0; hyaw = 0; ride = 0; shield = 0;
             hx = map == 0 ? -7 : -999; hz = map == 0 ? 60 : (map == 1 ? 94 : 103); meds = 1; nades = 2; fuse = boom = 0; py = 0; lastWave = 1;
             mags[0] = 30; res[0] = 180; mags[1] = 40; res[1] = 240; mags[2] = 100; res[2] = 300; mags[3] = 20; res[3] = 80; mags[4] = 1; res[4] = 6; mags[5] = 12; res[5] = 72;
-            gun = paused = 0; hitT = 0; wave = 1; left = peaceful(map) ? 0 : roundSize(1); score = dead = restart = 0;
+            gun = paused = newBest = 0; hitT = 0; wave = 1; left = peaceful(map) ? 0 : roundSize(1); score = dead = restart = 0;
             pathfind(px, py, pz); pinReset();
             memset(burnT, 0, sizeof(burnT)); spree = 0; medalT = 0; breakT = 0; newRound();
             waiting = !peaceful(map); jumpLock = 1;
@@ -5905,6 +5951,9 @@ int main(void) {
         if (fabsf(rx) < 0.18f) rx = 0;
         if (fabsf(ry) < 0.18f) ry = 0;
         int aim = drive < 0 && !fly && (pad.buttons & SCE_CTRL_LTRIGGER) != 0;
+        if (invertY) ry = -ry;
+        rx *= 0.4f + lookSpeed * 0.12f; ry *= 0.4f + lookSpeed * 0.12f;      /* 5 is the original speed */
+        aimK += (aim - aimK) * fminf(1, dt * 14);                            /* sights ease up instead of snapping */
         int alive = 0;
 
         if (menu) {
@@ -5915,13 +5964,17 @@ int main(void) {
         } else if (dead) {
             engVol = 0;
             if (hit & SCE_CTRL_START) restart = 1;
+            else if (hit & SCE_CTRL_CIRCLE) { menu = 1; restart = 1; }
         } else if (paused) {
             engVol = 0;
-            if (hit & SCE_CTRL_UP) choice = (choice + 9) % 10;
-            if (hit & SCE_CTRL_DOWN) choice = (choice + 1) % 10;
+            if (hit & SCE_CTRL_UP) choice = (choice + 11) % 12;
+            if (hit & SCE_CTRL_DOWN) choice = (choice + 1) % 12;
             if (choice == 4 && (hit & (SCE_CTRL_LEFT | SCE_CTRL_RIGHT | SCE_CTRL_CROSS))) weather = (weather + (hit & SCE_CTRL_LEFT ? 2 : 1)) % 3;
             if (choice == 5 && (hit & (SCE_CTRL_LEFT | SCE_CTRL_RIGHT | SCE_CTRL_CROSS))) mirrorOn = !mirrorOn;
             if (choice == 6 && (hit & (SCE_CTRL_LEFT | SCE_CTRL_RIGHT | SCE_CTRL_CROSS))) miniRot = !miniRot;
+            if (choice == 7 && (hit & SCE_CTRL_LEFT) && lookSpeed > 1) lookSpeed--;
+            if (choice == 7 && (hit & SCE_CTRL_RIGHT) && lookSpeed < 10) lookSpeed++;
+            if (choice == 8 && (hit & (SCE_CTRL_LEFT | SCE_CTRL_RIGHT | SCE_CTRL_CROSS))) invertY = !invertY;
             jumpLock = 1;
             if (choice == 2 && (hit & (SCE_CTRL_LEFT | SCE_CTRL_RIGHT | SCE_CTRL_CROSS))) blocky = !blocky;
             if (choice == 1 && (hit & (SCE_CTRL_LEFT | SCE_CTRL_RIGHT | SCE_CTRL_CROSS)))
@@ -5931,12 +5984,13 @@ int main(void) {
             if (hit & SCE_CTRL_START) paused = 0;
             if (hit & SCE_CTRL_CROSS) {
                 if (choice == 0) paused = 0;
-                else if (choice == 7) restart = 1;
-                else if (choice == 8) { menu = 1; paused = 0; restart = 1; }
-                else if (choice == 9) break;
+                else if (choice == 9) { endRun(score, wave); restart = 1; }
+                else if (choice == 10) { endRun(score, wave); menu = 1; paused = 0; restart = 1; }
+                else if (choice == 11) { endRun(score, wave); break; }
             }
+            if (!paused) writeSave();
         } else if (hit & SCE_CTRL_START) { paused = 1; choice = 0; }
-        else if (map == 6) { pinUpdate(pad.buttons, hit, dt); music = engVol = 0; }
+        else if (map == 6) { int had = balls; pinUpdate(pad.buttons, hit, dt); if (had > 0 && balls <= 0) writeSave(); music = engVol = 0; }
         else {
             if (!(pad.buttons & SCE_CTRL_CROSS)) jumpLock = 0;
             if (waiting) {                       /* quiet until the player says go */
@@ -6437,7 +6491,7 @@ int main(void) {
                 music = inside ? 1 : nearby * nearby * 0.9f;
                 tone = inside ? 1 : 0.02f + 0.2f * nearby * nearby;
             }
-            if (health <= 0) { dead = 1; health = 0; }
+            if (health <= 0) { dead = 1; health = 0; endRun(score, wave); }
         }
         recoil = fmaxf(0, recoil - dt * 9); marker -= dt;
 
@@ -6448,7 +6502,8 @@ int main(void) {
         glEnableClientState(GL_VERTEX_ARRAY);
         glEnableClientState(GL_COLOR_ARRAY);
         glMatrixMode(GL_PROJECTION); glLoadIdentity();
-        gluPerspective(aim ? fov * 0.66f : fov, 960.0f / 544.0f, 0.1f, 450);
+        float zoom = fov * (1 - 0.34f * aimK);
+        gluPerspective(zoom, 960.0f / 544.0f, 0.1f, 450);
         glMatrixMode(GL_MODELVIEW); glLoadIdentity();
         float ey = 1.7f + py + sinf(bob) * 0.04f;
         if (boom > 0.4f) { float dx = boomX - px, dz = boomZ - pz; shake = fmaxf(shake, fminf(1, 40 / (dx * dx + dz * dz + 30))); }
@@ -6484,7 +6539,7 @@ int main(void) {
         int eyeCam = !menu && map != 6 && !fly && !chair && !(riding && gear != 3) && !(drive >= 0 && !fpv);
         viewCull = eyeCam; viewCX = px; viewCZ = pz; viewFX = sinf(camYawS); viewFZ = cosf(camYawS);
         camE[0] = px; camE[1] = ey; camE[2] = pz; camF[0] = lookX; camF[1] = lookY; camF[2] = lookZ;
-        camFocal = 272 / tanf((aim ? fov * 0.66f : fov) * PI / 360);
+        camFocal = 272 / tanf(zoom * PI / 360);
         flashL = fmaxf(0, flashL - dt * 4);
         if (weather == 2 && !paused && !menu && !indoorMap(map) && rand() % 260 == 0) { flashL = 1; playv(S_BOOM, 0.55f); }
         nv = 0;
@@ -6702,15 +6757,15 @@ int main(void) {
         int gunAt = nv;
         int keepSkin = skin; if (upg[gun]) skin = 2;
         model(0, 0, 0);
-        float gx = aim ? 0 : 0.2f;               /* aiming lines the sights up with center */
-        float gy = (aim ? -0.1f : -0.22f) - (reload > 0 ? 0.18f : 0) + (aim ? 0 : sinf(bob) * 0.006f);
+        float gx = 0.2f * (1 - aimK);               /* aiming lines the sights up with center */
+        float gy = -0.22f + 0.12f * aimK - (reload > 0 ? 0.18f : 0) + sinf(bob) * 0.006f * (1 - aimK);
         float gz = -0.6f + recoil * 0.07f, muzzle = -1;
         {   /* the gun lags a little behind your aim */
             static float lastYaw, lastPitch, swayX, swayY;
             swayX += (fmaxf(-0.05f, fminf(0.05f, remainderf(yaw - lastYaw, 2 * PI) * 0.5f)) - swayX) * fminf(1, dt * 10);
             swayY += (fmaxf(-0.04f, fminf(0.04f, (pitch - lastPitch) * -0.5f)) - swayY) * fminf(1, dt * 10);
             lastYaw = yaw; lastPitch = pitch;
-            if (!aim) { gx += swayX + sinf(bob * 0.5f) * 0.007f; gy += swayY + (sprinting ? -0.05f : 0); }
+            gx += (swayX + sinf(bob * 0.5f) * 0.007f) * (1 - aimK); gy += (swayY + (sprinting ? -0.05f : 0)) * (1 - aimK);
             if (knifeT > 0) gy -= 0.14f;
         }
         unsigned metal = RGB(62,60,78), black = RGB(32,30,42), glove = RGB(75,55,60);
@@ -6880,7 +6935,7 @@ int main(void) {
             add(c[k][0], c[k][1], 0, edge); add(in[j][0], in[j][1], 0, clear); add(in[k][0], in[k][1], 0, clear);
         }
         if (!menu && !dead && map != 6) {
-            if (banner > 0) text(312, 190, 10, "AIRSTRIKE", RGB(255,200,50));
+            if (banner > 0) text(312, breakT > 0 ? 204 : 190, 10, "AIRSTRIKE", RGB(255,200,50));
             if (blood && spawnT > 0 && !waiting) text(284, 200, 10, "BLOOD MOON", RGB(255,40,60));
             if (drive >= 0 || (riding && gear == 3)) number(450, 440, 8, (int)((drive >= 0 ? fabsf(cars[drive].v) : sqrtf(svx*svx + svz*svz)) * 3.6f), RGB(60,240,220));
         }
@@ -6991,22 +7046,28 @@ int main(void) {
             text(350, 420, 5, "SCORE", white); number(470, 420, 5, score, RGB(255,220,100));
             text(312, 200, 10, "GAME OVER", RGB(255,60,120));
             text(348, 300, 6, "PRESS START", white);
+            if (newBest) text(480 - (8 * 24 - 6) / 2.0f, 156, 6, "NEW BEST", RGB(255,220,100));
+            else { text(350, 456, 4, "BEST", RGB(90,240,255)); number(470, 456, 4, sv.best[map], white); }
+            text(480 - (11 * 16 - 4) / 2.0f, 498, 4, "CIRCLE MAPS", white);
         }
         if (paused) {
-            const char *items[10] = {"RESUME", skin == 0 ? "< STANDARD >" : (skin == 1 ? "< GOLD >" : "< DIAMOND >"), blocky ? "< BLOCKY >" : "< REALISTIC >", "FOV",
+            const char *items[12] = {"RESUME", skin == 0 ? "< STANDARD >" : (skin == 1 ? "< GOLD >" : "< DIAMOND >"), blocky ? "< BLOCKY >" : "< REALISTIC >", "FOV",
                 weather == 0 ? "< CLEAR >" : (weather == 1 ? "< RAIN >" : "< STORM >"), mirrorOn ? "< REFLECTIONS >" : "< NO MIRRORS >",
-                miniRot ? "< TURNING MAP >" : "< FIXED MAP >", "RESTART", "MAPS", "QUIT"};
+                miniRot ? "< TURNING MAP >" : "< FIXED MAP >", "LOOK SPEED", invertY ? "< LOOK INVERTED >" : "< LOOK NORMAL >", "RESTART", "MAPS", "QUIT"};
             rect(0, 0, 960, 544, RGBA(12,4,35, choice == 1 || choice == 2 ? 70 : 190));
-            text(366, 46, 10, "PAUSED", RGB(40,240,255));
-            for (int i = 0; i < 10; i++) {
-                if (i == choice) rect(330, 104 + i * 42, 300, 37, RGBA(255,40,170,200));
-                text(480 - (strlen(items[i]) * 20 - 5) / 2.0f, 111 + i * 42, 5, items[i], white);
-                if (i == 3) number(540, 111 + i * 42, 5, fov, white);
+            text(366, 32, 10, "PAUSED", RGB(40,240,255));
+            for (int i = 0; i < 12; i++) {
+                float iy = 96 + i * 36;
+                if (i == choice) rect(306, iy, 348, 33, RGBA(255,40,170,200));
+                text(480 - (strlen(items[i]) * 20 - 5) / 2.0f, iy + 4, 5, items[i], white);
+                if (i == 3) number(540, iy + 4, 5, fov, white);
+                if (i == 7) number(600, iy + 4, 5, lookSpeed, white);
             }
         }
         if (menu) {
             nv = hudAt;
             drawMenu(pick);
+            bestHud(ids[pick]);
         }
         if (!menu && !paused && map == 6) {
             text(20, 20, 5, "SCORE", RGB(255,220,100)); number(20, 52, 6, pscore, white);
