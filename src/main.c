@@ -9,6 +9,7 @@
 #include <psp2/kernel/threadmgr.h>
 #include <psp2/kernel/processmgr.h>
 #include <psp2/power.h>
+#include <psp2/io/fcntl.h>
 #include <math.h>
 #include <stdio.h>
 #include <sys/stat.h>
@@ -3675,7 +3676,8 @@ static float uv_[TMAX][2];
 static TVert fres_[FMAX];
 static TVert stage_[30000];
 static int chunkAt[3][CELLS], chunkN[3][CELLS];
-static int tn, baked, bakeWanted = 0;
+static int tn, baked;
+static _Atomic int bakeStop, bakeDone;      /* the lighting runs on its own threads while you play */
 static GLuint tvbo, fvbo, detailTex;
 static int weather;                       /* 0 clear, 1 rain, 2 storm */
 static float flashL;                      /* lightning */
@@ -3697,7 +3699,7 @@ static void vset(float x, float y, float z) {
 }
 static void voxelise(const Vert *v, int n) {
     memset(vox, 0, sizeof(vox));
-    for (int t = 0; t + 2 < n; t += 3) {
+    for (int t = 0; t + 2 < n && !bakeStop; t += 3) {
         const Vert *a = &v[t], *b = &v[t + 1], *c = &v[t + 2];
         if (fmaxf(a->y, fmaxf(b->y, c->y)) < 0.15f || (a->c >> 24) < 250) continue;
         float ux = b->x - a->x, uy = b->y - a->y, uz = b->z - a->z, wx = c->x - a->x, wy = c->y - a->y, wz = c->z - a->z;
@@ -3726,11 +3728,11 @@ static void cut_(Vert a, Vert b, Vert c, float L2, int depth) {
     else if (big == bc) { Vert m = mid_(&b, &c); cut_(a, b, m, L2, depth + 1); cut_(a, m, c, L2, depth + 1); }
     else { Vert m = mid_(&c, &a); cut_(a, b, m, L2, depth + 1); cut_(m, b, c, L2, depth + 1); }
 }
-/* cut the world finer so light and shadow have somewhere to land; coarsen if it would not fit */
+/* cut the world finer (sbuf to tess_) so light and shadow have somewhere to land; coarsen if it would not fit */
 static void tessellate(void) {
     for (float L = 1.3f; ; L *= 1.25f) {
         tn = 0;
-        for (int t = 0; t + 2 < worldN; t += 3) {
+        for (int t = 0; t + 2 < worldN && !bakeStop; t += 3) {
             const Vert *a = &sbuf[t], *b = &sbuf[t + 1], *c = &sbuf[t + 2];
             float mx = (a->x + b->x + c->x) / 3, mz = (a->z + b->z + c->z) / 3, lo = fminf(a->y, fminf(b->y, c->y));
             float l = mx < -16 || mx > 144 || mz < 0 || mz > 160 ? 1000 : (lo > 3.5f ? L * 2 : L);
@@ -3738,8 +3740,6 @@ static void tessellate(void) {
         }
         if (tn <= TMAX - 3 || L > 6) break;
     }
-    memcpy(sbuf, tess_, tn * sizeof(Vert));
-    worldN = tn;
 }
 /* ---- point lights gathered from every lamp, sign and lava pool ---- */
 static struct { float x, y, z, R, r, g, b; } pl_[540];
@@ -3846,12 +3846,13 @@ static int glowing(unsigned c, int m) {       /* signs, windows, lava: they give
     return (hi >= 250 && lo <= 70) || (nightMap(m) && hi >= 200 && hi - lo >= 90);
 }
 #define BAKERS 3
+#define BAKE_PRIO (0x10000100 + 16)            /* below the game and its sound */
 static int bakeMap;
 static void bakeRange(int w) {                 /* blocks of 64 triangles, dealt out to the cores in turn */
     int m = bakeMap;
-    for (int t = 0; t + 2 < worldN; t += 3) {
+    for (int t = 0; t + 2 < tn && !bakeStop; t += 3) {
         if ((t / 192) % BAKERS != w) continue;
-        Vert *v = &sbuf[t];
+        Vert *v = &tess_[t];
         float n[3]; triNormal(v, n);
         float cx = (v[0].x + v[1].x + v[2].x) / 3, cy = (v[0].y + v[1].y + v[2].y) / 3, cz = (v[0].z + v[1].z + v[2].z) / 3;
         if (cx < -18 || cx > 146 || cz < -2 || cz > 162) continue;
@@ -3882,23 +3883,21 @@ static unsigned fnv(unsigned h, const void *p, int bytes) {
     return h;
 }
 static unsigned colBuf[TMAX];
-static void bakeLight(int m) {
-    gatherLights();
-    unsigned key = fnv(fnv(2166136261u + BAKE_VER + m * 131, sbuf, worldN * sizeof(Vert)), pl_, plN * sizeof(pl_[0]));
-    char path[64];
-    snprintf(path, sizeof(path), "ux0:data/vicedead/light%02d.bin", m);
-    FILE *f = fopen(path, "rb");
-    if (f) {
-        unsigned head[2];
-        int ok = fread(head, 4, 2, f) == 2 && head[0] == key && head[1] == (unsigned)worldN && fread(colBuf, 4, worldN, f) == (size_t)worldN;
-        fclose(f);
-        if (ok) { for (int i = 0; i < worldN; i++) sbuf[i].c = colBuf[i]; return; }
+static int readAll(SceUID f, void *p, int n) { return sceIoRead(f, p, n) == n; }
+static void bakeLight(int m, const char *path) {
+    unsigned key = fnv(fnv(2166136261u + BAKE_VER + m * 131, tess_, tn * sizeof(Vert)), pl_, plN * sizeof(pl_[0]));
+    unsigned head[2];
+    SceUID f = sceIoOpen(path, SCE_O_RDONLY, 0);
+    if (f >= 0) {
+        int ok = readAll(f, head, 8) && head[0] == key && head[1] == (unsigned)tn && readAll(f, colBuf, tn * 4);
+        sceIoClose(f);
+        if (ok) { for (int i = 0; i < tn; i++) tess_[i].c = colBuf[i]; return; }
     }
     memset(lcache, 0, sizeof(lcache));
     bakeMap = m;
     SceUID th[BAKERS - 1];
     for (int w = 1; w < BAKERS; w++) {
-        th[w - 1] = sceKernelCreateThread("bake", bakeThread, 0x10000100, 0x10000, 0, 0x10000 << w, NULL);
+        th[w - 1] = sceKernelCreateThread("bake", bakeThread, BAKE_PRIO, 0x10000, 0, 0x10000 << w, NULL);
         if (th[w - 1] >= 0 && sceKernelStartThread(th[w - 1], sizeof(w), &w) < 0) { sceKernelDeleteThread(th[w - 1]); th[w - 1] = -1; }
     }
     bakeRange(0);
@@ -3907,13 +3906,13 @@ static void bakeLight(int m) {
         sceKernelWaitThreadEnd(th[w - 1], NULL, NULL);
         sceKernelDeleteThread(th[w - 1]);
     }
-    mkdir("ux0:data", 0777); mkdir("ux0:data/vicedead", 0777);
-    f = fopen(path, "wb");
-    if (f) {
-        unsigned head[2] = {key, (unsigned)worldN};
-        for (int i = 0; i < worldN; i++) colBuf[i] = sbuf[i].c;
-        fwrite(head, 4, 2, f); fwrite(colBuf, 4, worldN, f);
-        fclose(f);
+    if (bakeStop) return;                      /* half finished: never save it */
+    f = sceIoOpen(path, SCE_O_WRONLY | SCE_O_CREAT | SCE_O_TRUNC, 0777);
+    if (f >= 0) {
+        head[0] = key; head[1] = (unsigned)tn;
+        for (int i = 0; i < tn; i++) colBuf[i] = tess_[i].c;
+        sceIoWrite(f, head, 8); sceIoWrite(f, colBuf, tn * 4);
+        sceIoClose(f);
     }
 }
 /* the old flat shadows would double up on the baked ones */
@@ -3972,6 +3971,12 @@ static int chunkOfTri(const Vert *t) {
     int c = cellOf(mx, mz);
     return c < 0 ? CN * CN : c;
 }
+static void mapUv(const Vert *v, const float n[3], int m, float *u, float *w) {
+    if (m == 6 || glowing(v->c, m)) *u = *w = 2.5f / 256;
+    else if (fabsf(n[1]) > 0.7f) { *u = v->x * 0.23f; *w = v->z * 0.23f; }
+    else if (fabsf(n[0]) > fabsf(n[2])) { *u = v->z * 0.27f; *w = v->y * 0.27f; }
+    else { *u = v->x * 0.27f; *w = v->y * 0.27f; }
+}
 static void chunkWorld(int m) {
     int from[3] = {0, floorN, floorN + aboveN}, len[3] = {floorN, aboveN, worldN - floorN - aboveN};
     for (int s = 0; s < 3; s++) {
@@ -3987,13 +3992,7 @@ static void chunkWorld(int m) {
     }
     for (int t = 0; t + 2 < worldN; t += 3) {
         float n[3]; triNormal(&sbuf[t], n);
-        for (int i = 0; i < 3; i++) {
-            const Vert *v = &sbuf[t + i];
-            if (m == 6 || glowing(v->c, m)) { uv_[t + i][0] = uv_[t + i][1] = 2.5f / 256; continue; }
-            if (fabsf(n[1]) > 0.7f) { uv_[t + i][0] = v->x * 0.23f; uv_[t + i][1] = v->z * 0.23f; }
-            else if (fabsf(n[0]) > fabsf(n[2])) { uv_[t + i][0] = v->z * 0.27f; uv_[t + i][1] = v->y * 0.27f; }
-            else { uv_[t + i][0] = v->x * 0.27f; uv_[t + i][1] = v->y * 0.27f; }
-        }
+        for (int i = 0; i < 3; i++) mapUv(&sbuf[t + i], n, m, &uv_[t + i][0], &uv_[t + i][1]);
     }
     glBindBuffer(GL_ARRAY_BUFFER, tvbo);
     glBufferData(GL_ARRAY_BUFFER, worldN * sizeof(TVert), NULL, GL_STATIC_DRAW);
@@ -4003,6 +4002,58 @@ static void chunkWorld(int m) {
         glBufferSubData(GL_ARRAY_BUFFER, at * sizeof(TVert), n * sizeof(TVert), stage_);
     }
     glBindBuffer(GL_ARRAY_BUFFER, 0);
+}
+/* ---- lighting in the background: the map is playable at once, the finished light is swapped in later ---- */
+static SceUID bakeJob = -1;
+static int bakeTried, flatShadN;
+static char bakePath[64];
+static TVert ready_[TMAX];                       /* the finished world, sorted and textured, ready to copy in */
+static int litAt[3][CELLS], litN[3][CELLS], litFloor, litAbove;
+static int layerOf(const Vert *t) {            /* 0 floor, 1 above it, 2 below it */
+    float lo = fminf(t[0].y, fminf(t[1].y, t[2].y)), hi = fmaxf(t[0].y, fmaxf(t[1].y, t[2].y));
+    return lo < -0.06f ? 2 : (hi <= 0.09f ? 0 : 1);
+}
+static void sortLit(int m) {                   /* the same order splitWorld and chunkWorld give */
+    static int next[3][CELLS];
+    int gloss = glossFor(m) > 0, n[3] = {0, 0, 0};
+    memset(litN, 0, sizeof(litN));
+    if (gloss) {
+        for (int t = 0; t + 2 < tn; t += 3) n[layerOf(&tess_[t])] += 3;
+        if (n[0] > 400000) { gloss = 0; n[0] = n[1] = 0; }
+    }
+    for (int t = 0; t + 2 < tn && !bakeStop; t += 3) litN[gloss ? layerOf(&tess_[t]) : 2][chunkOfTri(&tess_[t])] += 3;
+    int at = 0;
+    for (int s = 0; s < 3; s++) for (int c = 0; c < CELLS; c++) { litAt[s][c] = next[s][c] = at; at += litN[s][c]; }
+    for (int t = 0; t + 2 < tn && !bakeStop; t += 3) {
+        const Vert *v = &tess_[t];
+        int s = gloss ? layerOf(v) : 2, c = chunkOfTri(v), to = next[s][c]; next[s][c] += 3;
+        float nrm[3]; triNormal(v, nrm);
+        for (int i = 0; i < 3; i++) { ready_[to + i].v = v[i]; mapUv(&v[i], nrm, m, &ready_[to + i].u, &ready_[to + i].w); }
+    }
+    litFloor = n[0]; litAbove = n[1];
+}
+static int bakeMain(SceSize size, void *arg) {
+    (void)size;
+    voxelise(sbuf, worldN);                    /* nothing writes to sbuf while this runs */
+    tessellate();
+    if (!bakeStop) bakeLight(*(int *)arg, bakePath);
+    if (!bakeStop) sortLit(*(int *)arg);
+    bakeDone = 1;
+    return 0;
+}
+static void startBake(int m) {
+    bakeTried = 1; bakeStop = bakeDone = 0;
+    gatherLights();
+    mkdir("ux0:data", 0777); mkdir("ux0:data/vicedead", 0777);
+    snprintf(bakePath, sizeof(bakePath), "ux0:data/vicedead/light%02d.bin", m);
+    bakeJob = sceKernelCreateThread("light", bakeMain, BAKE_PRIO, 0x10000, 0, 0x60000, NULL);   /* the two cores the game loop leaves free */
+    if (bakeJob >= 0 && sceKernelStartThread(bakeJob, sizeof(m), &m) < 0) { sceKernelDeleteThread(bakeJob); bakeJob = -1; }
+}
+static void endBake(int stop) {                /* wait for the threads; stop = throw the work away */
+    if (bakeJob < 0) return;
+    if (stop) bakeStop = 1;
+    sceKernelWaitThreadEnd(bakeJob, NULL, NULL);
+    sceKernelDeleteThread(bakeJob); bakeJob = -1;
 }
 /* ---- drawing ---- */
 static float viewCX, viewCZ, viewFX, viewFZ; static int viewCull;
@@ -4447,7 +4498,29 @@ static float groundTilt(float yaw) {             /* nose up or down to match the
     float x = cars[0].x, z = cars[0].z, fx = sinf(yaw), fz = cosf(yaw);
     return atan2f(motoH(x + fx * 0.7f, z + fz * 0.7f) - motoH(x - fx * 0.7f, z - fz * 0.7f), 1.4f);
 }
+static void uploadFlat(GLuint vbo) {           /* world, neon pools and shadows in one buffer */
+    nv = worldN;
+    memcpy(sbuf + nv, spill, spillN * sizeof(Vert)); nv += spillN;
+    memcpy(sbuf + nv, shad, shadN * sizeof(Vert)); nv += shadN;
+    glBindBuffer(GL_ARRAY_BUFFER, vbo);
+    glBufferData(GL_ARRAY_BUFFER, nv * sizeof(Vert), sbuf, GL_STATIC_DRAW);
+    glBindBuffer(GL_ARRAY_BUFFER, 0);
+}
+static void swapLight(GLuint vbo) {            /* the background lighting is ready: just copy it in */
+    endBake(0);
+    worldN = tn; floorN = litFloor; aboveN = litAbove; baked = 1;
+    memcpy(chunkAt, litAt, sizeof(chunkAt)); memcpy(chunkN, litN, sizeof(chunkN));
+    for (int i = 0; i < worldN; i++) { sbuf[i] = ready_[i].v; uv_[i][0] = ready_[i].u; uv_[i][1] = ready_[i].w; }
+    shadN = flatShadN;
+    dropOldShadows();
+    dressFloors(map);
+    glFinish();
+    glBindBuffer(GL_ARRAY_BUFFER, tvbo);
+    glBufferData(GL_ARRAY_BUFFER, worldN * sizeof(TVert), ready_, GL_STATIC_DRAW);
+    uploadFlat(vbo);
+}
 static void load(int m, GLuint vbo) {
+    endBake(1); baked = bakeTried = 0;
     map = mapId = m; memset(height, 0, sizeof(height)); memset(wallC, 0, sizeof(wallC)); memset(roofH, 0, sizeof(roofH)); probe = 0;
     buf = sbuf; cap = 900000; nv = shadN = spillN = chestN = liftN = carN = planeN = 0; memset(isBike, 0, sizeof(isBike));
     forgeX = -100; papN = 0; glowN = 0; lavaN = 0; ownStart = 0; trainX = -999; minX = 0.5f; lampN = 0; clubX = clubZ = -1000; srand(7);
@@ -4491,23 +4564,13 @@ static void load(int m, GLuint vbo) {
     probe = 0;
     if (!peaceful(m)) placePaps();
     worldN = nv;
-    baked = bakeWanted && m != 6;
-    if (baked) {
-        voxelise(sbuf, worldN);
-        tessellate();
-        bakeLight(m);
-        nv = worldN;
-        dropOldShadows();
-    } else cornerShade();
+    flatShadN = shadN;
+    cornerShade();
     dressFloors(m);
+    glFinish();
     splitWorld();
     chunkWorld(m);
-    memcpy(sbuf + nv, spill, spillN * sizeof(Vert)); nv += spillN;
-    memcpy(sbuf + nv, shad, shadN * sizeof(Vert)); nv += shadN;
-    glFinish();
-    glBindBuffer(GL_ARRAY_BUFFER, vbo);
-    glBufferData(GL_ARRAY_BUFFER, nv * sizeof(Vert), sbuf, GL_STATIC_DRAW);
-    glBindBuffer(GL_ARRAY_BUFFER, 0);
+    uploadFlat(vbo);
     buf = dbuf; cap = 220000;
 }
 static int blood;                       /* blood moon round */
@@ -5119,7 +5182,7 @@ static struct { float p[4][3]; unsigned c; float life; } decal[260];
 static struct { float x, y, z, t; int type; } drop_[8];          /* 0 max ammo, 1 insta kill, 2 double points, 3 nuke */
 static struct { float x, y, z, t; int v; } dmgNum[24];
 static int junkNext, decalNext, numNext;
-static int scoreWas, loading;
+static int scoreWas;
 static float shake, instaT, dblT, comboT, knifeT, headShotT, popT, whiteT, beatT, groanT = 3;
 static int combo, torchOn, popKind, zWas[MAXZ], zBoom[MAXZ];
 
@@ -5898,9 +5961,9 @@ int main(void) {
     SceUInt64 last = sceKernelGetProcessTimeWide();
 
     for (;;) {
-        if (bakeWanted && !baked && map != 6 && !menu) {        /* light the chosen map properly, once */
-            load(ids[pick], vbo); restart = 1;
-        }
+        /* light the chosen map in the background, then swap it in at a quiet moment, never mid-fight */
+        if (!menu && !baked && !bakeTried && map != 6) startBake(map);
+        if (bakeJob >= 0 && bakeDone && !restart && (menu || paused || dead || waiting || breakT > 0 || (peaceful(map) && !mb.air))) swapLight(vbo);
         if (restart) {
             memset(zed, 0, sizeof(zed)); memset(zWas, 0, sizeof(zWas)); memset(junk, 0, sizeof(junk)); memset(decal, 0, sizeof(decal));
             memset(drop_, 0, sizeof(drop_)); memset(dmgNum, 0, sizeof(dmgNum));
@@ -5958,8 +6021,8 @@ int main(void) {
 
         if (menu) {
             int step = hit & SCE_CTRL_RIGHT ? 1 : (hit & SCE_CTRL_LEFT ? MAPS - 1 : (hit & SCE_CTRL_DOWN ? 7 : (hit & SCE_CTRL_UP ? MAPS - 7 : 0)));
-            if (step) { pick = (pick + step) % MAPS; bakeWanted = 0; load(ids[pick], vbo); restart = 1; play(S_CLICK); }
-            if (hit & (SCE_CTRL_CROSS | SCE_CTRL_START)) { menu = 0; restart = 1; bakeWanted = 1; loading = !baked && ids[pick] != 6; }
+            if (step) { pick = (pick + step) % MAPS; load(ids[pick], vbo); restart = 1; play(S_CLICK); }
+            if (hit & (SCE_CTRL_CROSS | SCE_CTRL_START)) { menu = 0; restart = 1; }
             music = engVol = 0;
         } else if (dead) {
             engVol = 0;
@@ -7082,17 +7145,12 @@ int main(void) {
             static const char *tr[4] = {"BRAINDANCE", "BUMPY BASS", "TECHNO", "HOUSE"};
             text(250, 505, 4, "< > CHANGE SONG", white); text(480 - strlen(tr[fsel]) * 12.0f, 462, 6, tr[fsel], RGB(255,220,100));
         }
-        if (loading) {                                   /* the next frame lights the map */
-            int at_ = nv; loading = 0;
-            rect(0, 0, 960, 544, RGB(10,4,24));
-            text(372, 236, 10, "LOADING", RGB(255,60,170));
-            text(336, 320, 4, "LIGHTING THE MAP", RGB(200,200,230));
-            draw(dbuf, hudAt, at_ - hudAt); draw(dbuf, at_, nv - at_);
-        } else draw(dbuf, hudAt, nv - hudAt);
+        draw(dbuf, hudAt, nv - hudAt);
         glDisableClientState(GL_VERTEX_ARRAY);
         glDisableClientState(GL_COLOR_ARRAY);
         vglSwapBuffers(GL_FALSE);
     }
+    endBake(1);
     sceKernelExitProcess(0);
     return 0;
 }
