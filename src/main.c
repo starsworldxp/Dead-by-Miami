@@ -33,7 +33,7 @@ static void roof(int x0, int z0, int x1, int z1, float h) {
         for (int j = z0; j < z1; j++) roofH[i][j] = h;
 }
 static struct { float x, y, z; int open, pot; } chest[CHESTS];
-static struct { float x, z, h; } lift[40];
+static struct { float x, z, h, bz, tz, db, dt, fb, ft; } lift[40];
 static int liftN;
 static int chestN;
 static float oy;
@@ -330,7 +330,8 @@ static void tower(int x, int z, int h) {
     box(x+16, 2.9f, z+9.5f, 2, 0.12f, 0.6f, RGB(255,200,60));
     box(x+16, h + 2.65f, z+10.5f, 2, 0.1f, 0.6f, RGB(255,200,60));
     prop(x+12, z+17, x+14, z+19, h, h + 0.5f, RGB(255,90,150));  /* lounger */
-    if (liftN < 40) { lift[liftN].x = x+16; lift[liftN].z = z; lift[liftN++].h = h; }
+    if (liftN < 40) { lift[liftN].x = x+16; lift[liftN].h = h; lift[liftN].bz = z+9.5f; lift[liftN].tz = z+10.5f;
+                       lift[liftN].db = z+9.05f; lift[liftN].dt = z+10.95f; lift[liftN].fb = PI; lift[liftN++].ft = 0; }
     addChest(x+19, h, z+19);
 }
 /* enterable house, with stairs up to a sun deck beside it */
@@ -460,6 +461,120 @@ static void club(int x, int z) {
 }
 static float minX = 0.5f;
 static void house(int x, int z, int w, int d, unsigned c, unsigned roof_);
+static void blob(float x, float y, float z, float r, float ry, unsigned c);
+static void glowPool(float x, float z, float r, unsigned c) {
+    for (int i = 0; i < 10; i++) {
+        float a = i * PI / 5, b = a + PI / 5;
+        ground(spill, &spillN, x, z, c);
+        ground(spill, &spillN, x + cosf(a) * r, z + sinf(a) * r, c & 0xFFFFFF);
+        ground(spill, &spillN, x + cosf(b) * r, z + sinf(b) * r, c & 0xFFFFFF);
+    }
+}
+static void plant(float x, float y, float z) {
+    model(0, 0, 0);
+    box(x, y + 0.3f, z, 0.25f, 0.3f, 0.25f, RGB(230,190,80));
+    blob(x, y + 1.05f, z, 0.45f, 0.55f, RGB(45,140,80));
+    blob(x + 0.15f, y + 1.55f, z, 0.3f, 0.35f, RGB(70,165,90));
+}
+static void sofa(int x, int z, int len) {               /* runs along Z */
+    unsigned v = RGB(35,110,110), c = RGB(55,145,140);
+    prop(x, z, x + 1, z + len, 0, 0.6f, v);
+    model(0, 0, 0);
+    box(x + 0.12f, 0.95f, z + len * 0.5f, 0.12f, 0.35f, len * 0.5f, v);
+    for (int i = 0; i < len; i++) { box(x + 0.6f, 0.68f, z + i + 0.5f, 0.36f, 0.09f, 0.44f, c);
+        box(x + 0.32f, 0.95f, z + i + 0.5f, 0.09f, 0.22f, 0.3f, i & 1 ? RGB(240,190,80) : RGB(220,80,110)); }
+}
+/* grand hotel: furnished marble lobby, indoor lift, rooftop pool lounge */
+static void hotel(int bx, int bz) {
+    int x = bx + 8, z = bz + 8, start = nv;
+    unsigned cream = RGB(245,232,212), gold = RGB(235,190,70), wood = RGB(115,65,45), glass = RGB(120,190,230);
+    for (int i = 0; i < 16; i++)                        /* shell, door on the +Z side */
+        for (int j = 0; j < 16; j++)
+            if ((i == 0 || i == 15 || j == 0 || j == 15) && !(j == 15 && i >= 6 && i < 10))
+                prop(x + i, z + j, x + i + 1, z + j + 1, 0, 7.2f, cream);
+    model(0, 0, 0);
+    for (int i = 1; i < 15; i += 3) {                   /* tall windows and pilasters, both sides */
+        for (int k = 0; k < 2; k++) {
+            float wx = k ? x + 16.02f : x - 0.02f, ix = k ? x + 14.98f : x + 1.02f, wz = z + i + 1;
+            box(wx, 3.2f, wz, 0.04f, 2.3f, 0.9f, glass); box(wx, 3.2f, wz, 0.07f, 2.3f, 0.05f, gold);
+            box(ix, 3.2f, wz, 0.03f, 2.0f, 0.8f, RGB(255,170,130)); box(ix, 5.35f, wz, 0.12f, 0.15f, 1.0f, RGB(160,30,60));
+            box(ix, 3.2f, wz - 0.95f, 0.1f, 2.1f, 0.18f, RGB(160,30,60)); box(ix, 3.2f, wz + 0.95f, 0.1f, 2.1f, 0.18f, RGB(160,30,60));
+            box(ix, 4.4f, wz + 1.45f, 0.1f, 0.18f, 0.1f, RGB(255,235,170));                      /* sconce */
+        }
+    }
+    cast(buf, start, nv, shad, &shadN, 90000, 0);
+    for (int i = 1; i < 15; i++)                        /* checkered marble */
+        for (int j = 1; j < 16; j++)
+            flat(x + i, z + j, x + i + 1, z + j + 1, 0.04f, (i + j) & 1 ? RGB(235,228,220) : RGB(120,105,125));
+    flat(x + 6.5f, z + 3, x + 9.5f, z + 18, 0.055f, RGB(165,25,50));            /* red runner */
+    flat(x + 6.6f, z + 3, x + 6.75f, z + 18, 0.062f, gold); flat(x + 9.25f, z + 3, x + 9.4f, z + 18, 0.062f, gold);
+    box(x + 8, 4.7f, z + 15.5f, 2, 1.4f, 0.5f, cream);                          /* over the door */
+    box(x + 8, 3.35f, z + 17, 3.2f, 0.15f, 1.3f, RGB(160,30,60)); box(x + 8, 3.52f, z + 17, 3.25f, 0.04f, 1.35f, gold);
+    for (int s = -1; s <= 1; s += 2) { box(x + 8 + s * 3, 1.6f, z + 18.1f, 0.07f, 1.6f, 0.07f, gold); plant(x + 8 + s * 2.6f, 0, z + 16.6f); }
+    static const int word[5] = {055755, 025552, 072222, 074747, 044447};        /* HOTEL */
+    for (int l = 0; l < 5; l++)
+        for (int p = 0; p < 15; p++)
+            if (word[l] >> (14 - p) & 1)
+                box(x + 5.2f + l * 1.2f + (p % 3) * 0.3f, 5.7f - (p / 3) * 0.3f, z + 16.08f, 0.14f, 0.14f, 0.06f, RGB(255,215,90));
+    for (int i = 0; i < 4; i++) {                       /* columns */
+        int cx = x + (i & 1 ? 11 : 4), cz = z + (i & 2 ? 11 : 5);
+        prop(cx, cz, cx + 1, cz + 1, 0, 6.0f, RGB(250,245,235));
+        model(0, 0, 0);
+        box(cx + 0.5f, 0.2f, cz + 0.5f, 0.65f, 0.2f, 0.65f, gold); box(cx + 0.5f, 5.75f, cz + 0.5f, 0.68f, 0.25f, 0.68f, gold);
+    }
+    prop(x + 11, z + 2, x + 12, z + 6, 0, 1.15f, wood);                          /* reception */
+    model(0, 0, 0);
+    box(x + 11.5f, 1.2f, z + 4, 0.65f, 0.05f, 2.1f, RGB(240,235,225)); box(x + 10.97f, 0.6f, z + 4, 0.02f, 0.06f, 2, gold);
+    box(x + 11.5f, 1.32f, z + 3, 0.1f, 0.07f, 0.1f, gold);                       /* bell */
+    box(x + 11.5f, 1.5f, z + 5, 0.03f, 0.25f, 0.03f, gold); box(x + 11.5f, 1.8f, z + 5, 0.18f, 0.12f, 0.18f, RGB(90,190,130));
+    for (int r = 0; r < 4; r++) { box(x + 14.85f, 1.3f + r * 0.5f, z + 4, 0.14f, 0.03f, 2, wood);   /* key wall */
+        for (int k = 0; k < 9; k++) box(x + 14.85f, 1.45f + r * 0.5f, z + 2.3f + k * 0.42f, 0.04f, 0.1f, 0.05f, gold); }
+    sofa(x + 1, z + 7, 3); sofa(x + 1, z + 12, 3);
+    prop(x + 3, z + 8, x + 4, z + 9, 0, 0.5f, wood); model(0, 0, 0);
+    box(x + 3.5f, 0.68f, z + 8.5f, 0.12f, 0.18f, 0.12f, RGB(60,120,200)); blob(x + 3.5f, 1.0f, z + 8.5f, 0.22f, 0.18f, RGB(240,90,140));
+    prop(x + 12, z + 8, x + 15, z + 9, 0, 0.9f, RGB(30,25,35)); model(0, 0, 0);  /* grand piano */
+    box(x + 13.5f, 0.93f, z + 8.5f, 1.45f, 0.03f, 0.55f, RGB(55,50,65)); box(x + 13.5f, 0.82f, z + 9.12f, 1.3f, 0.04f, 0.14f, RGB(245,245,240));
+    for (int i = 0; i < 4; i++) plant(x + (i & 1 ? 14.4f : 1.6f), 0, z + (i & 2 ? 14.3f : 1.7f));
+    for (int s = -1; s <= 1; s += 2) {                  /* paintings */
+        float px_ = x + 8 + s * 4.2f;
+        model(0, 0, 0); box(px_, 3, z + 1.05f, 1.3f, 0.95f, 0.05f, gold); box(px_, 3, z + 1.12f, 1.15f, 0.8f, 0.02f, RGB(250,130,120));
+        box(px_, 2.6f, z + 1.15f, 1.15f, 0.4f, 0.01f, RGB(50,140,170)); box(px_ + s * 0.4f, 3.25f, z + 1.16f, 0.22f, 0.22f, 0.01f, RGB(255,225,120));
+    }
+    for (int r = 0; r < 3; r++)                         /* chandelier */
+        for (int i = 0; i < 12; i++) {
+            float a = i * PI / 6, q = 1.7f - r * 0.5f, lx = x + 8 + cosf(a) * q, lz = z + 9 + sinf(a) * q;
+            model(0, 0, 0); box(lx, 5.1f - r * 0.45f, lz, 0.09f, 0.06f, 0.09f, gold);
+            box(lx, 4.88f - r * 0.45f, lz, 0.045f, 0.16f, 0.045f, i & 1 ? RGB(255,250,225) : RGB(190,230,255));
+        }
+    box(x + 8, 5.6f, z + 9, 0.05f, 0.4f, 0.05f, gold);
+    glowPool(x + 8, z + 9, 6, RGBA(255,200,120,80)); glowPool(x + 12, z + 4, 3, RGBA(255,190,110,70)); glowPool(x + 3, z + 10, 3.5f, RGBA(255,190,110,60));
+    for (int k = 0; k < 2; k++) { int sx = x + (k ? 9 : 6); prop(sx, z + 1, sx + 1, z + 3, 0, 7.2f, RGB(200,170,120)); }  /* lift shaft */
+    model(0, 0, 0);
+    box(x + 8, 1.4f, z + 1.06f, 1, 1.4f, 0.03f, gold); box(x + 8, 1.4f, z + 1.1f, 0.02f, 1.4f, 0.01f, wood);
+    box(x + 8, 3.15f, z + 1.1f, 0.6f, 0.2f, 0.03f, RGB(20,20,30)); box(x + 8, 3.15f, z + 1.15f, 0.08f, 0.14f, 0.01f, RGB(255,90,60));
+    /* ---- rooftop lounge ---- */
+    box(x + 8, 6.15f, z + 8, 8, 0.14f, 8, cream); roof(x, z, x + 16, z + 16, 6.3f);
+    box(x + 8, 8.0f, z + 0.6f, 2.1f, 0.8f, 0.6f, RGB(160,30,60));              /* lift house */
+    box(x + 8, 7.3f, z + 1.1f, 1, 1.0f, 0.04f, gold);
+    flat(x + 3, z + 6, x + 10, z + 13, 6.32f, RGB(240,240,235)); flat(x + 3.4f, z + 6.4f, x + 9.6f, z + 12.6f, 6.34f, RGB(40,190,225));
+    for (int i = 0; i < 6; i++) flat(x + 3.8f + i, z + 7 + (i * 5) % 5, x + 4.4f + i, z + 7.12f + (i * 5) % 5, 6.36f, RGB(190,240,255));
+    for (int i = 0; i < 3; i++) {                       /* loungers and umbrellas */
+        float lz = z + 6.5f + i * 3;
+        box(x + 12, 6.55f, lz, 1, 0.08f, 0.45f, RGB(250,250,250)); box(x + 12.9f, 6.8f, lz, 0.12f, 0.25f, 0.45f, RGB(250,250,250));
+        box(x + 12, 6.65f, lz, 0.6f, 0.03f, 0.35f, i & 1 ? RGB(255,80,140) : RGB(40,200,210));
+        box(x + 13.6f, 7.4f, lz + 1.4f, 0.04f, 1.1f, 0.04f, gold); box(x + 13.6f, 8.5f, lz + 1.4f, 1, 0.07f, 1, RGB(255,120,90));
+    }
+    box(x + 4, 6.85f, z + 2.5f, 2.2f, 0.55f, 0.4f, wood); box(x + 4, 7.45f, z + 2.5f, 2.35f, 0.05f, 0.5f, gold);   /* bar */
+    for (int i = 0; i < 9; i++) box(x + 2.2f + i * 0.45f, 7.7f, z + 2.3f, 0.07f, 0.2f, 0.07f, i % 3 == 0 ? RGB(80,200,110) : (i % 3 == 1 ? RGB(240,160,50) : glass));
+    for (int i = 0; i < 4; i++) box(x + 2.5f + i, 6.75f, z + 3.6f, 0.2f, 0.45f, 0.2f, RGB(160,30,60));
+    for (int i = 0; i < 16; i++) { box(x + 0.5f + i, 7.35f, z + 0.5f, 0.07f, 0.07f, 0.07f, RGB(255,230,150)); box(x + 0.5f + i, 7.35f, z + 15.5f, 0.07f, 0.07f, 0.07f, RGB(255,230,150)); }
+    plant(x + 1.8f, 6.3f, z + 14); plant(x + 14.2f, 6.3f, z + 2);
+    if (liftN < 40) {
+        lift[liftN].x = x + 8; lift[liftN].h = 6.3f; lift[liftN].bz = lift[liftN].tz = z + 2.3f;
+        lift[liftN].db = lift[liftN].dt = z + 1.2f; lift[liftN].fb = lift[liftN].ft = PI; liftN++;
+    }
+    addChest(x + 13, 0, z + 3); addChest(x + 7, 6.3f, z + 3);
+}
 static void city(void) {
     srand(7);                                   /* same city every run */
     model(0, 0, 0);
@@ -499,6 +614,7 @@ static void city(void) {
             if ((bx + bz) % 4 == 1) addChest(x + 16, 0, z + 6.5f);
             if (bx == 3 && bz == 2) club(cx * 2, cz * 2);
             else if (park) villa(cx * 2, cz * 2);
+            else if ((bx == 1 && bz == 0) || (bx == 0 && bz == 3) || (bx == 4 && bz == 4)) hotel(cx * 2, cz * 2);
             else {
                 if (rand() % 3 == 0) {              /* walk-in house */
                     house(cx * 2 + 10, cz * 2 + 10, 12, 12, RGB(240,170,150), RGB(70,160,175));
@@ -1390,18 +1506,18 @@ int main(void) {
                 at = -1;
                 for (int i = 0; i < liftN; i++) {
                     int top = py > 3;
-                    if (fabsf(px - lift[i].x) < 0.9f && fabsf(pz - lift[i].z - (top ? 10.5f : 9.5f)) < 0.6f &&
+                    if (fabsf(px - lift[i].x) < 0.9f && fabsf(pz - (top ? lift[i].tz : lift[i].bz)) < 0.6f &&
                         fabsf(py - (top ? lift[i].h : 0)) < 0.3f) { at = i; up = !top; }
                 }
                 if (at >= 0 && (hit & SCE_CTRL_TRIANGLE)) {
                     ride = 2.4f; hit &= ~SCE_CTRL_TRIANGLE; play(S_CLICK);
-                    px = lift[at].x; pz = lift[at].z + (up ? 9.5f : 10.5f); yaw = up ? PI : 0; pitch = 0;
+                    px = lift[at].x; pz = up ? lift[at].bz : lift[at].tz; yaw = up ? lift[at].fb : lift[at].ft; pitch = 0;
                 }
             } else {
                 float old = ride; ride -= dt; hit &= ~SCE_CTRL_TRIANGLE;
                 if (old > 1.2f && ride <= 1.2f) {
-                    py = up ? lift[at].h : 0; vy = 0; yaw = up ? 0 : PI;
-                    pz = lift[at].z + (up ? 10.5f : 9.5f); play(S_DING);
+                    py = up ? lift[at].h : 0; vy = 0; yaw = (up ? lift[at].fb : lift[at].ft) + PI;
+                    pz = up ? lift[at].tz : lift[at].bz; play(S_DING);
                 }
             }
 
@@ -1662,9 +1778,9 @@ int main(void) {
             }
         if (ride > 0) {                                  /* sliding lift doors */
             float t = 2.4f - ride, shut = fminf(1, fminf(t, ride) / 0.8f);
-            model(lift[at].x, lift[at].z, 0); oy = py;
+            model(lift[at].x, 0, 0); oy = py;
             for (int s = -1; s <= 1; s += 2)
-                box(s * (1 - 0.5f * shut), 1.3f, py > 3 ? 10.95f : 9.05f, 0.5f * shut + 0.01f, 1.3f, 0.04f, RGB(190,195,215));
+                box(s * (1 - 0.5f * shut), 1.3f, py > 3 ? lift[at].dt : lift[at].db, 0.5f * shut + 0.01f, 1.3f, 0.04f, RGB(190,195,215));
         }
         if (map == 3) {                              /* Nuketown mannequins */
             static const float m[6][3] = {{60,60,0.3f},{74,61,-0.6f},{69,83,PI},{86,84,2.4f},{58,73,1.6f},{90,70,-1.8f}};
