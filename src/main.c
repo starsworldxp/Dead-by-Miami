@@ -27,7 +27,7 @@ typedef struct { float x, y, z; unsigned c; } Vert;
 static Vert sbuf[900000], dbuf[220000], *buf = sbuf;
 static int nv, cap = 420000;
 static float height[G][G];          /* floor or obstacle height */
-static int flow[G][G];
+static int flow[2][G][G];           /* path distance on the ground and on upper decks */
 static float roofH[G][G], probe;    /* second floor level, solid only from above */
 static void roof(int x0, int z0, int x1, int z1, float h) {
     for (int i = x0; i < x1; i++)
@@ -271,7 +271,7 @@ static void local(float x, float y, float z, unsigned c) {
     add(ox + x * oc + z * os, oy + y * tall, oz - x * os + z * oc, c);
 }
 static unsigned shade(unsigned c, float s) {
-    return RGBA((c & 255) * s, ((c >> 8) & 255) * s, ((c >> 16) & 255) * s, c >> 24);
+    return RGBA(fminf(255, (c & 255) * s), fminf(255, ((c >> 8) & 255) * s), fminf(255, ((c >> 16) & 255) * s), c >> 24);
 }
 static void quad(const float *a, const float *b, const float *c, const float *d, unsigned col) {
     const float *v[6] = {a, b, c, a, c, d};
@@ -475,6 +475,9 @@ static struct { float x, z, yaw, v; unsigned paint; } cars[16];
 static int carN;
 static int mapId;
 static float floorAt(float x, float z);
+static void deco(float x0, float z0, float x1, float z1, float y0, float y1, unsigned c);
+static void disc(float x, float y, float z, float r, unsigned c);
+static void wallB(float x0, float z0, float x1, float z1, float h, unsigned c);
 static void car(int x, int z, unsigned paint) {
     if (carN < 16) { cars[carN].x = x + 1; cars[carN].z = z + 2; cars[carN].yaw = 0; cars[carN].v = 0; cars[carN++].paint = paint; }
 }
@@ -1174,7 +1177,7 @@ static void catMap(void) {                               /* a giant's living roo
     block3(58, 84, 86, 91, 0.3f, 1.2f, RGB(45,100,105)); block3(58, 89.5f, 86, 91.5f, 1.2f, 3.6f, RGB(40,90,95));   /* sofa */
     block3(56, 84, 58.5f, 91.5f, 0, 2.2f, RGB(40,90,95)); block3(85.5f, 84, 88, 91.5f, 0, 2.2f, RGB(40,90,95));
     for (int i = 0; i < 3; i++) { model(0, 0, 0); blob(63 + i * 9, 1.4f, 86.7f, 4.3f, 0.45f, RGB(60,125,128)); blob(63 + i * 9, 2.4f, 89.3f, 3.6f, 1.2f, RGB(55,115,120)); }
-    blob(60, 2.2f, 87, 1.2f, 1, RGB(225,165,60)); solid(58, 84, 86, 91, 1.2f); solid(56, 84, 58, 91, 2.2f); solid(86, 84, 88, 91, 2.2f); shadow(72, 85, 14);
+    blob(60, 2.2f, 87, 1.2f, 1, RGB(225,165,60)); solid(58, 84, 86, 91, 1.2f); wallB(70, 82, 74, 83, 0.4f, RGB(190,70,90)); wallB(70, 83, 74, 84, 0.8f, RGB(215,95,110)); solid(56, 84, 58, 91, 2.2f); solid(86, 84, 88, 91, 2.2f); shadow(72, 85, 14);
     static const float T_[4][2] = {{52,56},{92,56},{50,80},{94,76}};
     for (int i = 0; i < 4; i++) { float x = T_[i][0], z = T_[i][1];                 /* cat trees */
         block3(x - 2, z - 2, x + 2, z + 2, 0, 0.3f, RGB(170,140,110));
@@ -1243,6 +1246,12 @@ static void iceRink(void) {
         block3(u, w, u + 1.9f, w + 0.5f, 0, 1.1f, RGB(240,244,250)); block3(w, u, w + 0.5f, u + 1.9f, 0, 1.1f, RGB(240,244,250));
         block3(u, w - 0.01f, u + 1.9f, w + 0.51f, 1.1f, 1.25f, RGB(230,170,30)); block3(w - 0.01f, u, w + 0.51f, u + 1.9f, 1.1f, 1.25f, RGB(230,170,30)); }
     solid(43, 43, 101, 44, 1.2f); solid(43, 100, 101, 101, 1.2f); solid(43, 44, 44, 100, 1.2f); solid(100, 44, 101, 100, 1.2f);
+    for (int k = 0; k < 4; k++) { float z = 52 + k * 13.3f; model(0, 0, 0); tube(40, 8.6f, z, 0.12f, 104, 8.6f, z, 0.12f, 1, RGB(120,130,160));
+        for (int j = 0; j < 8; j++) { box(46 + j * 7.6f, 8.35f, z, 0.45f, 0.18f, 0.3f, RGB(40,44,60)); box(46 + j * 7.6f, 8.14f, z, 0.36f, 0.04f, 0.22f, RGB(255,250,225)); } }
+    model(0, 0, 0); tube(72, 8.6f, 72, 0.04f, 72, 7.6f, 72, 0.04f, 1, RGB(160,170,190)); blob(72, 7.1f, 72, 0.7f, 0.7f, RGB(230,236,250));
+    for (int k = 0; k < 9; k++) { float x = 44 + k * 6.4f; for (int e = 0; e < 2; e++) { float z = e ? 103.8f : 40.2f; deco(x, z - 0.05f, x + 4.6f, z + 0.05f, 3.2f, 5.4f, hue[(k + e) % 5]); deco(x + 0.4f, z - 0.08f, x + 4.2f, z + 0.08f, 4.0f, 4.6f, RGB(245,245,250)); } }
+    for (int u = 43; u < 101; u += 3) for (int e = 0; e < 2; e++) { float w = e ? 101.4f : 42.6f; deco(u, w - 0.03f, u + 0.08f, w + 0.03f, 1.25f, 2.3f, RGB(190,215,240)); deco(w - 0.03f, u, w + 0.03f, u + 0.08f, 1.25f, 2.3f, RGB(190,215,240)); }
+    disc(72, 0.022f, 72, 3.2f, RGBA(255,110,170,255)); disc(72, 0.028f, 72, 2.2f, RGBA(235,246,255,255)); disc(72, 0.034f, 72, 1.0f, RGBA(70,170,235,255));
     addChest(72, 0, 66); addChest(48, 0, 48); addChest(96, 0, 96);
 }
 /* ---------- Vice Pinball: an original sunset table. Screen left is +x ---------- */
@@ -1481,6 +1490,120 @@ static void steps(int x, int z, int dx, int dz, int wide, int n, unsigned c) {  
         wallB(a, b, a + (dx ? 1 : wide), b + (dz ? 1 : wide), 0.5f * (k + 1), shade(c, k & 1 ? 1 : 0.85f));
     }
 }
+/* ---------- Street dressing shared by the maps ---------- */
+static int freeAt(float x, float z) { return x > 1 && z > 1 && x < G - 2 && z < G - 2 && height[(int)x][(int)z] == 0; }
+static void tufts(int n, int x0, int z0, int x1, int z1, unsigned c) {
+    model(0, 0, 0);
+    for (int i = 0; i < n; i++) {
+        float x = x0 + rand() % ((x1 - x0) * 10) * 0.1f, z = z0 + rand() % ((z1 - z0) * 10) * 0.1f;
+        if (!freeAt(x, z)) continue;
+        for (int k = 0; k < 3; k++) {
+            float a = k * 2.1f + i, h = 0.18f + (i + k) % 4 * 0.06f;
+            local(x + cosf(a) * 0.09f, 0.02f, z + sinf(a) * 0.09f, shade(c, 0.75f)); local(x - cosf(a) * 0.09f, 0.02f, z - sinf(a) * 0.09f, shade(c, 0.75f));
+            local(x + sinf(a) * 0.12f, h, z + cosf(a) * 0.12f, shade(c, 1.15f));
+        }
+    }
+}
+static void pebbles(int n, int x0, int z0, int x1, int z1, unsigned c) {
+    model(0, 0, 0);
+    for (int i = 0; i < n; i++) {
+        float x = x0 + rand() % ((x1 - x0) * 10) * 0.1f, z = z0 + rand() % ((z1 - z0) * 10) * 0.1f, s = 0.08f + rand() % 10 * 0.02f;
+        if (freeAt(x, z)) flat(x, z, x + s, z + s * 0.8f, 0.02f, shade(c, 0.8f + i % 5 * 0.1f));
+    }
+}
+static void lampPost(float x, float z, unsigned glow) {
+    model(0, 0, 0);
+    tube(x, 0, z, 0.14f, x, 0.5f, z, 0.1f, 1, RGB(42,44,58)); tube(x, 0.5f, z, 0.07f, x, 3.6f, z, 0.05f, 1, RGB(52,54,70));
+    box(x, 3.65f, z, 0.24f, 0.05f, 0.24f, RGB(42,44,58)); box(x, 3.86f, z, 0.17f, 0.17f, 0.17f, glow); box(x, 4.08f, z, 0.26f, 0.06f, 0.26f, RGB(42,44,58));
+    glowPool(x, z, 3.6f, (glow & 0xFFFFFF) | 0x50000000);
+}
+static void bulbs(float x0, float y0, float z0, float x1, float y1, float z1) {   /* sagging string of lights */
+    float len = sqrtf((x1 - x0) * (x1 - x0) + (z1 - z0) * (z1 - z0));
+    int n = fmaxf(3, len / 1.2f);
+    model(0, 0, 0);
+    float px_ = x0, py_ = y0, pz_ = z0;
+    for (int i = 1; i <= n; i++) {
+        float t = (float)i / n, x = x0 + (x1 - x0) * t, z = z0 + (z1 - z0) * t, y = y0 + (y1 - y0) * t - sinf(t * PI) * len * 0.05f;
+        float a[3] = {px_, py_, pz_}, b[3] = {x, y, z}, c[3] = {x, y + 0.035f, z}, d[3] = {px_, py_ + 0.035f, pz_};
+        quad(a, b, c, d, RGB(30,28,36));
+        if (i < n) box(x, y - 0.1f, z, 0.07f, 0.09f, 0.07f, i % 3 == 0 ? RGB(255,120,170) : (i % 3 == 1 ? RGB(255,225,140) : RGB(130,225,255)));
+        px_ = x; py_ = y; pz_ = z;
+    }
+}
+static void bench(float x, float z, unsigned c) {
+    deco(x, z, x + 2, z + 0.6f, 0.42f, 0.52f, c); deco(x, z + 0.52f, x + 2, z + 0.62f, 0.62f, 1.05f, c);
+    for (int k = 0; k < 2; k++) deco(x + 0.15f + k * 1.6f, z + 0.05f, x + 0.25f + k * 1.6f, z + 0.6f, 0, 0.42f, RGB(50,52,64));
+}
+static void fence(float x0, float z0, float x1, float z1, unsigned c) {
+    float len = fmaxf(fabsf(x1 - x0), fabsf(z1 - z0));
+    int n = fmaxf(1, len / 1.5f);
+    for (int i = 0; i <= n; i++) { float x = x0 + (x1 - x0) * i / n, z = z0 + (z1 - z0) * i / n; deco(x - 0.07f, z - 0.07f, x + 0.07f, z + 0.07f, 0, 1.0f + (i & 1) * 0.08f, c); }
+    float a = fminf(x0, x1), b = fmaxf(x0, x1), d = fminf(z0, z1), e = fmaxf(z0, z1);
+    for (int k = 0; k < 2; k++) deco(a - 0.03f, d - 0.03f, b + 0.03f, e + 0.03f, 0.4f + k * 0.4f, 0.48f + k * 0.4f, shade(c, 0.85f));
+}
+static void rubble(float x, float z, unsigned c) {
+    model(0, 0, 0);
+    for (int i = 0; i < 11; i++) {
+        float dx = (rand() % 200 - 100) * 0.012f, dz = (rand() % 200 - 100) * 0.012f, s = 0.1f + rand() % 10 * 0.022f;
+        box(x + dx, s * 0.6f, z + dz, s, s * 0.6f, s * 0.8f, shade(c, 0.75f + i % 4 * 0.13f));
+    }
+    shadow(x, z, 1.6f);
+}
+static void wreck(int x, int z, unsigned paint_) {      /* abandoned car, lengthwise along x */
+    wallB(x, z, x + 4, z + 2, 0.85f, paint_);
+    deco(x + 1.0f, z + 0.15f, x + 2.9f, z + 1.85f, 0.85f, 1.5f, shade(paint_, 0.85f));
+    deco(x + 1.2f, z + 0.12f, x + 1.9f, z + 1.88f, 0.98f, 1.38f, RGB(70,110,140)); deco(x + 2.05f, z + 0.12f, x + 2.7f, z + 1.88f, 0.98f, 1.38f, RGB(70,110,140));
+    for (int e = 0; e < 2; e++) deco(e ? x + 3.98f : x - 0.02f, z + 0.25f, e ? x + 4.03f : x + 0.03f, z + 1.75f, 0.45f, 0.65f, e ? RGB(220,60,50) : RGB(255,240,200));
+    model(0, 0, 0);
+    for (int k = 0; k < 4; k++) { float wx = x + (k & 1 ? 3.2f : 0.8f), wz = z + (k & 2 ? 2.05f : -0.05f);
+        tube(wx, 0.38f, wz - 0.12f, 0.38f, wx, 0.38f, wz + 0.12f, 0.38f, 1, RGB(24,22,26)); tube(wx, 0.38f, wz - 0.14f, 0.16f, wx, 0.38f, wz + 0.14f, 0.16f, 1, RGB(170,175,188)); }
+}
+static void pine(float x, float z, float h, int block) {
+    model(0, 0, 0);
+    tube(x, 0, z, 0.22f, x, h * 0.3f, z, 0.18f, 1, RGB(96,66,48));
+    for (int k = 0; k < 3; k++) tube(x, h * (0.22f + k * 0.22f), z, h * (0.24f - k * 0.055f), x, h * (0.56f + k * 0.22f), z, 0.04f, 1, k & 1 ? RGB(44,98,78) : RGB(34,82,68));
+    tube(x, h * 0.86f, z, h * 0.06f, x, h * 1.02f, z, 0.03f, 1, RGB(238,242,250));
+    if (block) { solid((int)x, (int)z, (int)x + 1, (int)z + 1, h); shadow(x, z, h * 0.28f); }
+}
+static void pallets(float x, float z) {
+    for (int k = 0; k < 4; k++) { float y = k * 0.16f; deco(x, z, x + 1.2f, z + 1.0f, y + 0.1f, y + 0.15f, RGB(180,140,90));
+        for (int j = 0; j < 3; j++) deco(x + j * 0.52f, z, x + j * 0.52f + 0.14f, z + 1.0f, y, y + 0.1f, RGB(140,104,66)); }
+}
+static void tyres(float x, float z) {
+    model(0, 0, 0);
+    for (int k = 0; k < 3; k++) { tube(x, k * 0.3f, z, 0.55f, x, k * 0.3f + 0.26f, z, 0.55f, 1, RGB(30,28,32)); tube(x, k * 0.3f + 0.26f, z, 0.28f, x, k * 0.3f + 0.28f, z, 0.28f, 1, RGB(70,68,76)); }
+}
+/* windows, door frames, skirting and roof clutter for walk-in buildings */
+static void facade(int x0, int z0, int x1, int z1, float h, unsigned wall, int doors) {
+    unsigned trim = shade(wall, 1.45f), dark = shade(wall, 0.55f), lit_ = RGB(255,214,138), cool = RGB(96,150,190);
+    for (int side = 0; side < 4; side++) {
+        int alongX = side < 2, door = doors & (1 << side);
+        float a0 = alongX ? x0 : z0, a1 = alongX ? x1 : z1, mid = (int)((a0 + a1) / 2);
+        float face = side == 0 ? z0 : (side == 1 ? z1 : (side == 2 ? x0 : x1)), out = side == 0 || side == 2 ? -1 : 1;
+        #define PANEL(u0, u1, y0, y1, t, col) do { float f0 = face + out * 0.001f, f1 = face + out * (t); \
+            if (alongX) deco(u0, fminf(f0, f1), u1, fmaxf(f0, f1), y0, y1, col); else deco(fminf(f0, f1), u0, fmaxf(f0, f1), u1, y0, y1, col); } while (0)
+        for (int row = 0; row < (h >= 4.4f ? 2 : 1); row++)
+            for (float u = a0 + 2; u <= a1 - 2; u += 3) {
+                float y = row ? 2.85f : 1.0f;
+                if (!row && door && fabsf(u - mid) < 2.0f) continue;
+                if (y + 1.3f > h - 0.2f) continue;
+                unsigned glass = ((int)(u * 3 + side + row) % 3) ? cool : lit_;
+                PANEL(u - 0.72f, u + 0.72f, y, y + 1.3f, 0.05f, trim);
+                PANEL(u - 0.6f, u + 0.6f, y + 0.12f, y + 1.18f, 0.07f, glass);
+                PANEL(u - 0.04f, u + 0.04f, y + 0.12f, y + 1.18f, 0.09f, trim);
+                PANEL(u - 0.82f, u + 0.82f, y - 0.1f, y, 0.16f, dark);
+            }
+        if (door) {
+            PANEL(mid - 1.2f, mid - 1.0f, 0, 2.75f, 0.1f, trim); PANEL(mid + 1.0f, mid + 1.2f, 0, 2.75f, 0.1f, trim);
+            PANEL(mid - 1.3f, mid + 1.3f, 2.6f, 2.85f, 0.14f, trim);
+            PANEL(a0, mid - 1.2f, 0, 0.3f, 0.06f, dark); PANEL(mid + 1.2f, a1, 0, 0.3f, 0.06f, dark);
+        } else PANEL(a0, a1, 0, 0.3f, 0.06f, dark);
+        PANEL(a0 - 0.45f, a1 + 0.45f, h - 0.18f, h, 0.45f, trim);
+        #undef PANEL
+    }
+    deco(x0 + 1.2f, z0 + 1.2f, x0 + 2.6f, z0 + 2.4f, h + 0.3f, h + 1.0f, RGB(176,180,192));
+    deco(x1 - 2.0f, z1 - 2.0f, x1 - 1.4f, z1 - 1.4f, h + 0.3f, h + 1.2f, dark);
+}
 /* walk-in building with a doorway in every side listed in doors (1 south, 2 north, 4 west, 8 east) */
 static void shell(int x0, int z0, int x1, int z1, float h, unsigned wall, unsigned lid, int doors) {
     int mx = (x0 + x1) / 2, mz = (z0 + z1) / 2;
@@ -1494,6 +1617,7 @@ static void shell(int x0, int z0, int x1, int z1, float h, unsigned wall, unsign
     else wallB(x1 - 1, z0 + 1, x1, z1 - 1, h, wall);
     deco(x0 - 0.4f, z0 - 0.4f, x1 + 0.4f, z1 + 0.4f, h, h + 0.3f, lid);
     roof(x0, z0, x1, z1, h + 0.3f);
+    facade(x0, z0, x1, z1, h, wall, doors);
     model(0, 0, 0); flat(x0 + 1, z0 + 1, x1 - 1, z1 - 1, 0.04f, shade(lid, 1.3f));
 }
 static void barrel(float x, float z, unsigned c) {
@@ -1547,15 +1671,24 @@ static void emberton(void) {
     deco(71.3f, 70.9f, 72.7f, 71, 0.7f, 1.7f, RGB(150,60,255)); deco(71.3f, 73, 72.7f, 73.1f, 0.7f, 1.7f, RGB(150,60,255));
     model(0, 0, 0); tube(72, 2.5f, 72, 0.5f, 72, 4.4f, 72, 0.12f, 1, RGB(200,205,225));
     deco(69.8f, 71.93f, 74.2f, 72.07f, 4.45f, 5.75f, RGB(34,22,44)); sign3d(72, 4.6f, 71.85f, 0, 0.19f, "FORGE", RGB(255,225,90)); sign3d(72, 4.6f, 72.15f, 1, 0.19f, "FORGE", RGB(255,225,90));
-    /* tavern with a long bar */
-    shell(40, 40, 60, 56, 4.2f, RGB(120,72,52), RGB(66,42,40), 2 | 8);
-    sign3d(50, 4.7f, 56.5f, 1, 0.28f, "THE ASH TAP", RGB(255,180,70));
-    wallB(43, 44, 45, 52, 1.1f, RGB(96,58,36)); deco(42.8f, 43.8f, 45.2f, 52.2f, 1.1f, 1.22f, RGB(190,140,80));
-    for (int k = 0; k < 4; k++) { float z = 45 + k * 2; model(0, 0, 0); tube(46.2f, 0, z, 0.08f, 46.2f, 0.75f, z, 0.08f, 1, RGB(150,150,160)); tube(46.2f, 0.75f, z, 0.35f, 46.2f, 0.85f, z, 0.35f, 1, RGB(150,40,40)); }
-    for (int y = 0; y < 2; y++) { deco(41, 44, 41.5f, 52, 1.5f + y * 0.7f, 1.58f + y * 0.7f, RGB(80,50,32));
-        for (int k = 0; k < 16; k++) deco(41.15f, 44.2f + k * 0.48f, 41.35f, 44.4f + k * 0.48f, 1.58f + y * 0.7f, 2.0f + y * 0.7f, hue[(k + y * 2) % 5]); }
-    wallB(52, 44, 54, 46, 0.9f, RGB(110,70,42)); wallB(52, 50, 54, 52, 0.9f, RGB(110,70,42));
-    glowPool(50, 48, 7, RGBA(255,170,80,70));
+    /* two-storey tavern: bar downstairs, a balcony floor across the back */
+    shell(40, 40, 60, 56, 6.6f, RGB(120,72,52), RGB(66,42,40), 2 | 4);
+    sign3d(50, 5.0f, 56.5f, 1, 0.28f, "THE ASH TAP", RGB(255,180,70));
+    for (int k = 0; k < 4; k++) { float x = 42.5f + k * 4.5f; deco(x, 55.95f, x + 2, 56.08f, 3.3f, 4.5f, RGB(255,205,120)); deco(x + 0.95f, 56, x + 1.05f, 56.12f, 3.3f, 4.5f, RGB(80,50,32)); }
+    for (int k = 0; k < 3; k++) { float z = 43 + k * 4.5f; deco(39.92f, z, 40.05f, z + 2, 3.6f, 4.8f, RGB(255,205,120)); deco(59.95f, z, 60.08f, z + 2, 3.6f, 4.8f, RGB(255,205,120)); }
+    wallB(41, 41, 59, 47, 3.0f, RGB(104,66,44));
+    paint(41, 41, 59, 47, 3.02f, RGB(150,104,66), 1);
+    steps(56, 52, 0, -1, 3, 6, RGB(140,96,60));
+    for (int x = 41; x < 56; x++) deco(x + 0.4f, 46.85f, x + 0.5f, 46.95f, 3, 3.9f, RGB(200,160,100));
+    deco(41, 46.82f, 56, 46.98f, 3.9f, 4.02f, RGB(200,160,100));
+    wallB(43, 50, 45, 54, 1.1f, RGB(96,58,36)); deco(42.8f, 49.8f, 45.2f, 54.2f, 1.1f, 1.22f, RGB(190,140,80));
+    for (int k = 0; k < 3; k++) { float z = 50.5f + k * 1.4f; model(0, 0, 0); tube(46.2f, 0, z, 0.08f, 46.2f, 0.75f, z, 0.08f, 1, RGB(150,150,160)); tube(46.2f, 0.75f, z, 0.35f, 46.2f, 0.85f, z, 0.35f, 1, RGB(150,40,40)); }
+    for (int y = 0; y < 2; y++) { deco(41, 49.5f, 41.5f, 54.5f, 1.5f + y * 0.7f, 1.58f + y * 0.7f, RGB(80,50,32));
+        for (int k = 0; k < 10; k++) deco(41.15f, 49.7f + k * 0.48f, 41.35f, 49.9f + k * 0.48f, 1.58f + y * 0.7f, 2.0f + y * 0.7f, hue[(k + y * 2) % 5]); }
+    for (int k = 0; k < 2; k++) { float x = 44 + k * 9; model(0, 0, 0); tube(x, 3, 43.5f, 0.08f, x, 3.75f, 43.5f, 0.08f, 1, RGB(90,60,40)); tube(x, 3.75f, 43.5f, 0.8f, x, 3.85f, 43.5f, 0.8f, 1, RGB(170,120,75)); }
+    wallB(52, 51, 54, 53, 0.9f, RGB(110,70,42));
+    glowPool(50, 51, 7, RGBA(255,170,80,70));
+    addChest(48, 3.0f, 43);
     /* bank, general store, chapel and two burnt cottages */
     shell(86, 54, 102, 64, 4.6f, RGB(122,112,108), RGB(70,62,70), 1 | 4);
     sign3d(94, 5.1f, 53.5f, 0, 0.3f, "BANK", RGB(235,225,190));
@@ -1577,59 +1710,236 @@ static void emberton(void) {
     deadTree(36.5f, 70.5f); deadTree(60.5f, 112); deadTree(108.5f, 78.5f); deadTree(80.5f, 32.5f); deadTree(34.5f, 34.5f);
     model(0, 0, 0);
     for (int i = 0; i < 60; i++) { float a = i * 0.1047f, q = 52 + i * 7 % 13; blob(72 + cosf(a * 1.0f) * q, -1, 72 + sinf(a) * q, 7 + i % 4, 5 + i * 5 % 7, RGB(48,32,36)); }
+    /* street dressing */
+    tufts(420, 31, 31, 113, 113, RGB(130,104,74)); pebbles(500, 31, 31, 113, 113, RGB(70,58,56));
+    for (int k = 0; k < 5; k++) { lampPost(36 + k * 17, 66.8f, RGB(255,170,80)); if (k != 2) lampPost(77.2f, 36 + k * 17, RGB(255,170,80)); }
+    for (int k = 0; k < 6; k++) { float x = 34 + k * 15; model(0, 0, 0); tube(x, 0, 78, 0.16f, x + 0.3f, 6, 78, 0.12f, 1, RGB(70,50,40)); box(x + 0.3f, 5.7f, 78, 0.08f, 0.08f, 0.7f, RGB(70,50,40));
+        if (k < 5) { float a[3] = {x + 0.3f, 5.7f, 78.6f}, b[3] = {x + 15.3f, 5.7f, 78.6f}, c[3] = {x + 15.3f, 5.74f, 78.6f}, d[3] = {x + 0.3f, 5.74f, 78.6f}; quad(a, b, c, d, RGB(24,18,22)); } }
+    wreck(34, 80, RGB(88,56,48)); wreck(96, 70, RGB(60,66,72)); wreck(62, 46, RGB(120,70,40));
+    rubble(57, 66, RGB(120,104,100)); rubble(90, 78, RGB(120,104,100)); rubble(61, 92, RGB(130,90,70)); rubble(104, 40, RGB(120,104,100)); rubble(44, 66, RGB(130,90,70)); rubble(84, 106, RGB(120,104,100));
+    fence(84, 92, 84, 108, RGB(52,38,34)); fence(34, 58, 34, 44, RGB(96,70,54)); fence(62, 112, 80, 112, RGB(96,70,54));
+    for (int k = 0; k < 8; k++) { float x = 103.5f + (k & 1) * 4, z = 90 + (k / 2) * 3.4f; deco(x, z, x + 0.8f, z + 0.2f, 0, 0.9f, RGB(130,126,134)); deco(x + 0.15f, z, x + 0.65f, z + 0.2f, 0.9f, 1.1f, RGB(130,126,134)); }
+    bench(88, 66.3f, RGB(96,66,46)); bench(42, 82, RGB(96,66,46)); pallets(46, 96); tyres(84.5f, 47.5f);
     addBike(68, 46); addBike(70.5f, 46);
     startAt(72, 56);
-    addChest(50, 0, 42); addChest(94, 0, 62); addChest(94, 0, 101); addChest(48, 0, 92); addChest(34, 0, 110);
+    addChest(50, 0, 49); addChest(94, 0, 62); addChest(94, 0, 101); addChest(48, 0, 92); addChest(34, 0, 110);
 }
 
 /* ---------- High Tide: a party yacht far out at sea ---------- */
-static float hullHalf(float z) { return z < 92 ? 22 : 22 - (z - 92) * 0.8f; }
+static float hullHalf(float z) {                 /* rounded stern, long pointed bow */
+    if (z < 16) return 20 + (z - 8) * 0.5f;
+    if (z < 94) return 24;
+    float t = (z - 94) / 40;
+    return fmaxf(1.5f, 24 * (1 - powf(fminf(1, t), 1.8f)));
+}
+#define TEAK RGB(192,140,90)
+#define HULL RGB(238,241,248)
+#define NAVY RGB(24,44,94)
+#define TRIM RGB(222,184,92)
+#define GLASS RGB(58,118,176)
+/* a rail you can see through (not solid) */
+static void railRun(float x0, float z0, float x1, float z1, float y) {
+    int n = fmaxf(1, fmaxf(fabsf(x1 - x0), fabsf(z1 - z0)) / 2);
+    for (int i = 0; i <= n; i++) { float x = x0 + (x1 - x0) * i / n, z = z0 + (z1 - z0) * i / n; deco(x - 0.04f, z - 0.04f, x + 0.04f, z + 0.04f, y, y + 1.0f, RGB(200,206,220)); }
+    float a = fminf(x0, x1), b = fmaxf(x0, x1), c = fminf(z0, z1), d = fmaxf(z0, z1);
+    deco(a - 0.05f, c - 0.05f, b + 0.05f, d + 0.05f, y + 1.0f, y + 1.09f, RGB(150,96,58));
+    deco(a - 0.02f, c - 0.02f, b + 0.02f, d + 0.02f, y + 0.5f, y + 0.54f, RGB(216,222,234));
+}
+static void lounger(float x, float z, float y, int dir, unsigned c) {
+    deco(x, z, x + 0.9f, z + 2, y + 0.25f, y + 0.38f, RGB(250,250,250));
+    float hz_ = dir > 0 ? z + 1.6f : z;
+    deco(x, hz_, x + 0.9f, hz_ + 0.4f, y + 0.38f, y + 0.75f, RGB(250,250,250));
+    deco(x + 0.1f, z + 0.15f, x + 0.8f, z + 1.85f, y + 0.38f, y + 0.44f, c);
+    for (int k = 0; k < 4; k++) deco(x + (k & 1) * 0.8f, z + (k / 2) * 1.8f, x + (k & 1) * 0.8f + 0.1f, z + (k / 2) * 1.8f + 0.1f, y, y + 0.25f, RGB(170,176,190));
+}
+static void parasol(float x, float z, float y, unsigned c) {
+    model(0, 0, 0);
+    tube(x, y, z, 0.05f, x, y + 2.4f, z, 0.05f, 1, RGB(210,214,226));
+    for (int i = 0; i < 10; i++) {
+        float a = i * PI / 5, b = a + PI / 5;
+        float p[3] = {x, y + 2.75f, z}, q[3] = {x + cosf(a) * 1.7f, y + 2.2f, z + sinf(a) * 1.7f}, r[3] = {x + cosf(b) * 1.7f, y + 2.2f, z + sinf(b) * 1.7f};
+        quad(p, q, r, r, i & 1 ? c : RGB(250,248,240));
+    }
+}
+static void palmPot(float x, float z) {
+    wallB(x, z, x + 1, z + 1, 0.8f, HULL); deco(x - 0.05f, z - 0.05f, x + 1.05f, z + 1.05f, 0.8f, 0.9f, TRIM);
+    model(0, 0, 0);
+    tube(x + 0.5f, 0.8f, z + 0.5f, 0.14f, x + 0.62f, 3.2f, z + 0.55f, 0.09f, 1, RGB(128,88,58));
+    for (int i = 0; i < 8; i++) {
+        float a = i * PI / 4, c = cosf(a), sn = sinf(a), X = x + 0.62f, Z = z + 0.55f;
+        float p[3] = {X, 3.2f, Z}, q[3] = {X + c * 0.9f - sn * 0.3f, 3.55f, Z + sn * 0.9f + c * 0.3f}, r[3] = {X + c * 1.9f, 2.8f, Z + sn * 1.9f}, t[3] = {X + c * 0.9f + sn * 0.3f, 3.5f, Z + sn * 0.9f - c * 0.3f};
+        quad(p, q, r, t, i & 1 ? RGB(38,128,86) : RGB(64,160,92));
+    }
+}
+static void table(float x, float z, float y, int solid_) {
+    model(0, 0, 0);
+    tube(x, y, z, 0.1f, x, y + 0.75f, z, 0.1f, 1, RGB(190,194,206));
+    tube(x, y + 0.75f, z, 0.75f, x, y + 0.82f, z, 0.75f, 1, HULL);
+    blob(x - 0.2f, y + 0.95f, z, 0.09f, 0.14f, RGB(60,150,90)); blob(x + 0.25f, y + 0.92f, z + 0.15f, 0.07f, 0.1f, RGB(240,120,150));
+    if (solid_) solid((int)x, (int)z, (int)x + 1, (int)z + 1, 0.85f);
+}
+/* long white sofa facing into the middle */
+static void couch(float x0, float z0, float x1, float z1, int side, unsigned cush) {
+    wallB(x0, z0, x1, z1, 0.5f, RGB(246,246,250));
+    if (x1 - x0 < z1 - z0) { float bx = side < 0 ? x0 : x1 - 0.25f; deco(bx, z0, bx + 0.25f, z1, 0.5f, 1.0f, RGB(246,246,250));
+        for (float z = z0 + 0.3f; z < z1 - 0.5f; z += 1.2f) deco(x0 + 0.3f, z, x1 - 0.3f, z + 0.8f, 0.5f, 0.62f, cush); }
+    else { float bz = side < 0 ? z0 : z1 - 0.25f; deco(x0, bz, x1, bz + 0.25f, 0.5f, 1.0f, RGB(246,246,250));
+        for (float x = x0 + 0.3f; x < x1 - 0.5f; x += 1.2f) deco(x, z0 + 0.3f, x + 0.8f, z1 - 0.3f, 0.5f, 0.62f, cush); }
+}
+/* ground-floor cabin with big windows, doorways, and a walkable deck on top */
+static void cabin(int x0, int z0, int x1, int z1, unsigned floorC) {
+    int mx = (x0 + x1) / 2, mz = (z0 + z1) / 2;
+    for (int s = 0; s < 2; s++) {                       /* fore and aft walls: wide doorway in the middle */
+        int z = s ? z1 - 1 : z0;
+        wallB(x0, z, mx - 3, z + 1, 3.0f, HULL); wallB(mx + 3, z, x1, z + 1, 3.0f, HULL);
+        deco(mx - 3, z, mx + 3, z + 1, 2.6f, 3.0f, HULL);
+        float fz = s ? z + 1.02f : z - 0.02f;
+        deco(x0 + 1, fz - 0.04f, mx - 4, fz + 0.04f, 0.9f, 2.3f, GLASS); deco(mx + 4, fz - 0.04f, x1 - 1, fz + 0.04f, 0.9f, 2.3f, GLASS);
+    }
+    for (int s = 0; s < 2; s++) {                       /* side walls with a doorway each */
+        int x = s ? x1 - 1 : x0;
+        wallB(x, z0 + 1, x + 1, mz - 2, 3.0f, HULL); wallB(x, mz + 2, x + 1, z1 - 1, 3.0f, HULL);
+        deco(x, mz - 2, x + 1, mz + 2, 2.6f, 3.0f, HULL);
+        float fx = s ? x + 1.02f : x - 0.02f;
+        for (int z = z0 + 2; z + 2 < z1 - 1; z += 3) if (z + 2.4f < mz - 2 || z > mz + 2) { deco(fx - 0.04f, z, fx + 0.04f, z + 2.3f, 0.9f, 2.3f, GLASS); deco(fx - 0.06f, z + 1.1f, fx + 0.06f, z + 1.2f, 0.9f, 2.3f, HULL); }
+        deco(fx - 0.07f, z0, fx + 0.07f, z1, 2.62f, 2.72f, TRIM);
+    }
+    deco(x0 - 0.3f, z0 - 0.3f, x1 + 0.3f, z1 + 0.3f, 3.0f, 3.2f, RGB(226,230,240));
+    roof(x0, z0, x1, z1, 3.2f);
+    model(0, 0, 0);
+    for (int x = x0; x < x1; x++) flat(x, z0, x + 1, z1, 3.22f, shade(TEAK, 0.94f + ((x * 3) & 3) * 0.04f));
+    for (int x = x0 + 1; x < x1 - 1; x += 2) for (int z = z0 + 1; z < z1 - 1; z += 2) flat(x, z, fminf(x + 2, x1 - 1), fminf(z + 2, z1 - 1), 0.04f, ((x + z) / 2) & 1 ? floorC : shade(floorC, 0.86f));
+    for (int x = x0 + 3; x < x1 - 2; x += 5) for (int z = z0 + 3; z < z1 - 2; z += 5) { deco(x, z, x + 0.8f, z + 0.8f, 2.94f, 2.99f, RGB(255,238,190)); glowPool(x + 0.4f, z + 0.4f, 2.6f, RGBA(255,210,150,45)); }
+}
 static void highTide(void) {
-    paint(-30, -30, 174, 174, -3.5f, RGB(24,92,140), 6);
-    for (int i = 0; i < 260; i++) { float x = -20 + i * 71 % 180, z = -20 + i * 113 % 185; flat(x, z, x + 1.5f, z + 0.2f, -3.45f, RGB(170,215,235)); }
+    paint(-30, -30, 174, 174, -4.5f, RGB(20,86,136), 6);
+    for (int i = 0; i < 320; i++) { float x = -20 + i * 71 % 180, z = -20 + i * 113 % 185; flat(x, z, x + 1.8f, z + 0.22f, -4.45f, i & 1 ? RGB(170,215,235) : RGB(90,170,205)); }
     solid(0, 0, G, G, 9);                                              /* everything off the boat is a wall */
-    for (int z = 30; z < 114; z++) {
-        int half = hullHalf(z);
+    /* hull and teak deck */
+    for (int z = 8; z < 134; z++) {
+        float h0 = hullHalf(z), h1 = hullHalf(z + 1);
+        int half = h0;
         solid(72 - half, z, 72 + half, z + 1, 0);
         model(0, 0, 0);
         for (int x = 72 - half; x < 72 + half; x++)
-            flat(x, z, x + 1, z + 1, 0, shade(RGB(186,136,88), 0.9f + ((x * 3) & 3) * 0.05f + ((z / 4 + x) & 1) * 0.02f));
+            flat(x, z, x + 1, z + 1, 0, shade(TEAK, 0.9f + ((x * 3) & 3) * 0.045f + (((z + x * 5) / 6) & 1) * 0.035f));
         for (int s = -1; s <= 1; s += 2) {
-            float x = 72 + s * half;
-            deco(x - 0.12f, z, x + 0.12f, z + 1, -4, 0.15f, RGB(238,240,248)); deco(x - 0.13f, z, x + 0.13f, z + 1, -2.4f, -1.9f, RGB(30,60,130));
-            deco(x - 0.04f, z, x + 0.04f, z + 1, 0.95f, 1.05f, RGB(225,230,240)); deco(x - 0.05f, z, x + 0.05f, z + 0.12f, 0, 1, RGB(200,205,220));
+            static const float Y[6] = {-4.5f, -3.4f, -2.9f, -1.0f, -0.7f, 0.12f};
+            static const unsigned C[5] = {RGB(170,40,48), HULL, NAVY, TRIM, HULL};
+            for (int k = 0; k < 5; k++) {
+                float in0 = Y[k] < -3 ? 1.6f : 0, in1 = Y[k + 1] < -3 ? 1.6f : 0;
+                float a[3] = {72 + s * (h0 - in0), Y[k], z}, b[3] = {72 + s * (h1 - in0), Y[k], z + 1}, c[3] = {72 + s * (h1 - in1), Y[k + 1], z + 1}, d[3] = {72 + s * (h0 - in1), Y[k + 1], z};
+                quad(a, b, c, d, shade(C[k], s > 0 ? 1 : 0.82f));
+            }
+            float a[3] = {72 + s * (float)half, 0.01f, z}, b[3] = {72 + s * h0, 0.01f, z}, c[3] = {72 + s * h1, 0.01f, z + 1}, d[3] = {72 + s * (float)half, 0.01f, z + 1};
+            quad(a, b, c, d, HULL);                                    /* gunwale */
+            if (z % 2 == 0) { float x = 72 + s * (h0 - 0.1f); deco(x - 0.04f, z, x + 0.04f, z + 0.08f, 0, 1.0f, RGB(200,206,220)); }
+            float p[3] = {72 + s * (h0 - 0.1f), 1.0f, z}, q[3] = {72 + s * (h1 - 0.1f), 1.0f, z + 1}, r[3] = {72 + s * (h1 - 0.1f), 1.1f, z + 1}, t[3] = {72 + s * (h0 - 0.1f), 1.1f, z};
+            quad(p, q, r, t, RGB(150,96,58));
+            if (z % 4 == 2 && z < 108) { float x = 72 + s * (h0 + 0.02f); deco(x - 0.05f, z, x + 0.05f, z + 1.3f, -2.3f, -1.6f, RGB(150,215,255)); }  /* portholes */
         }
     }
-    deco(50, 29.8f, 94, 30.2f, -4, 1.0f, RGB(238,240,248));
-    /* bow tip */
-    for (int k = 0; k < 8; k++) { float h = hullHalf(114) - k * 0.55f; if (h > 0.3f) deco(72 - h, 114 + k, 72 + h, 115 + k, -4, 0.1f, RGB(238,240,248)); }
-    /* helipad on the stern */
+    deco(52, 7.8f, 92, 8.2f, -4.5f, 0.12f, HULL); railRun(52, 8.1f, 64, 8.1f, 0); railRun(80, 8.1f, 92, 8.1f, 0);
+    sign3d(72, -2.0f, 7.6f, 0, 0.3f, "HIGH TIDE", TRIM);
+
+    /* --- stern: swim platform with jet skis, then the beach club --- */
+    paint(64, 9, 80, 16, 0.015f, RGB(214,170,118), 1);
+    for (int s = -1; s <= 1; s += 2) {
+        float x = 72 + s * 12;
+        wallB(x - 0.8f, 10, x + 0.8f, 14, 0.7f, s < 0 ? RGB(236,60,90) : RGB(40,190,220));
+        deco(x - 0.45f, 12.8f, x + 0.45f, 13.6f, 0.7f, 1.05f, RGB(30,32,44)); deco(x - 0.35f, 10.8f, x + 0.35f, 12.6f, 0.7f, 0.95f, RGB(245,245,248));
+        couch(72 + s * 19 - 1, 18, 72 + s * 19 + 1, 30, s, s < 0 ? RGB(230,90,130) : RGB(60,180,200));
+        table(72 + s * 15.5f, 21, 0, 1); table(72 + s * 15.5f, 27, 0, 1);
+        parasol(72 + s * 16, 24, 0, s < 0 ? RGB(235,80,110) : RGB(40,160,210));
+    }
+    wallB(68, 24, 76, 27, 0.8f, RGB(150,96,58)); deco(67.8f, 23.8f, 76.2f, 27.2f, 0.8f, 0.9f, HULL);       /* dining table */
+    for (int k = 0; k < 4; k++) { float x = 68.6f + k * 2; deco(x, 22.6f, x + 0.7f, 23.3f, 0, 0.5f, HULL); deco(x, 27.7f, x + 0.7f, 28.4f, 0, 0.5f, HULL); model(0, 0, 0); blob(x + 0.3f, 1.05f, 25.5f, 0.1f, 0.18f, TRIM); }
+    palmPot(54, 33); palmPot(89, 33);
+
+    /* --- aft saloon, two storeys: lounge below, hot tub sun deck above --- */
+    cabin(60, 36, 84, 62, RGB(232,222,206));
+    couch(62, 39, 64, 45, -1, RGB(70,110,170)); couch(80, 39, 82, 45, 1, RGB(70,110,170));
+    couch(62, 53, 64, 59, -1, RGB(230,90,130)); couch(80, 53, 82, 59, 1, RGB(230,90,130));
+    table(66, 42, 0, 1); table(78, 56, 0, 1);
+    wallB(68, 49, 76, 51, 1.1f, RGB(36,40,66)); deco(67.8f, 48.8f, 76.2f, 51.2f, 1.1f, 1.2f, HULL); deco(68, 48.9f, 76, 49, 0.15f, 0.3f, RGB(80,220,255));   /* island bar */
+    for (int k = 0; k < 8; k++) { model(0, 0, 0); tube(68.5f + k, 1.2f, 50, 0.09f, 68.5f + k, 1.6f, 50, 0.03f, 1, hue[k % 5]); }
+    /* stairs on both sides, outside the cabin, up to the sun deck */
+    for (int s = -1; s <= 1; s += 2) {
+        int x = s < 0 ? 57 : 84;
+        steps(x, 40, 0, 1, 3, 6, HULL);
+        wallB(x, 46, x + 3, 49, 3.0f, HULL);                                        /* landing */
+        for (int k = 0; k < 6; k++) deco(s < 0 ? x : x + 2.9f, 40 + k, s < 0 ? x + 0.1f : x + 3, 40.1f + k, 0.5f * (k + 1), 0.5f * (k + 1) + 0.9f, TRIM);
+    }
+    railRun(60, 36, 84, 36, 3.2f); railRun(60, 36, 60, 46, 3.2f); railRun(84, 36, 84, 46, 3.2f);
+    railRun(60, 49, 60, 58, 3.2f); railRun(84, 49, 84, 62, 3.2f); railRun(64, 62, 84, 62, 3.2f);
+    model(0, 0, 0);                                                              /* hot tub */
+    for (int i = 0; i < 20; i++) { float a = i * PI / 10, b = a + PI / 10;
+        tube(72 + cosf(a) * 3, 3.45f, 43 + sinf(a) * 3, 0.28f, 72 + cosf(b) * 3, 3.45f, 43 + sinf(b) * 3, 0.28f, 1, HULL);
+        float p[3] = {72, 3.4f, 43}, q[3] = {72 + cosf(a) * 2.8f, 3.4f, 43 + sinf(a) * 2.8f}, r[3] = {72 + cosf(b) * 2.8f, 3.4f, 43 + sinf(b) * 2.8f};
+        quad(p, q, r, r, i & 1 ? RGB(80,210,235) : RGB(120,230,245)); }
+    for (int k = 0; k < 4; k++) { lounger(62 + k * 1.5f, 52, 3.22f, 1, hue[k % 5]); lounger(76.6f + k * 1.5f, 52, 3.22f, 1, hue[(k + 2) % 5]); }
+    parasol(65, 41, 3.22f, RGB(255,110,150)); parasol(79, 41, 3.22f, RGB(40,190,220));
+    /* radar arch and hardtop high above */
+    for (int s = -1; s <= 1; s += 2) deco(72 + s * 8 - 0.3f, 58, 72 + s * 8 + 0.3f, 59, 3.2f, 6.6f, HULL);
+    deco(63.5f, 56.5f, 80.5f, 60.5f, 6.6f, 6.9f, HULL); deco(63.5f, 56.4f, 80.5f, 56.5f, 6.65f, 6.8f, TRIM);
+    model(0, 0, 0); tube(72, 6.9f, 58.5f, 0.12f, 72, 10, 58.5f, 0.05f, 1, HULL); blob(68, 7.5f, 58.5f, 0.8f, 0.6f, HULL); blob(76, 7.5f, 58.5f, 0.8f, 0.6f, HULL);
+
+    /* --- port gangway: links the two upper decks high over the pool --- */
+    roof(60, 62, 64, 92, 3.2f);
+    deco(60, 62, 64, 92, 3.0f, 3.2f, RGB(226,230,240));
+    for (int z = 62; z < 92; z++) flat(60, z, 64, z + 1, 3.22f, shade(TEAK, z & 1 ? 1 : 0.9f));
+    railRun(60, 62, 60, 92, 3.2f); railRun(64, 62, 64, 92, 3.2f);
+    for (int z = 68; z < 92; z += 8) { deco(60, z, 60.3f, z + 0.3f, 0, 3.0f, HULL); deco(63.7f, z, 64, z + 0.3f, 0, 3.0f, HULL); }
+
+    /* --- midships: pool, cabanas, DJ and bar --- */
+    deco(66.5f, 69, 79.5f, 85, 0, 0.1f, HULL);
+    model(0, 0, 0); for (int x = 67; x < 79; x++) for (int z = 70; z < 84; z++) flat(x, z, x + 1, z + 1, 0.12f, shade(RGB(52,188,226), 0.9f + ((x * 7 + z * 5) % 5) * 0.05f));
+    for (int k = 0; k < 14; k++) { float x = 67.4f + k * 37 % 11, z = 70.4f + k * 53 % 13; flat(x, z, x + 0.8f, z + 0.14f, 0.13f, RGB(205,245,255)); }
+    for (int k = 0; k < 3; k++) { model(0, 0, 0); blob(69 + k * 4, 0.35f, 73 + k * 4, 0.55f, 0.3f, k == 0 ? RGB(255,110,170) : (k == 1 ? RGB(255,215,70) : RGB(250,250,250))); }
+    glowPool(73, 77, 8, RGBA(60,200,255,45));
+    for (int k = 0; k < 4; k++) lounger(82.5f, 68 + k * 4.5f, 0, 1, hue[k % 5]);
+    for (int k = 0; k < 2; k++) {                                              /* cabanas */
+        float z = 68 + k * 11;
+        couch(91, z, 93, z + 6, 1, k ? RGB(60,180,200) : RGB(230,90,130));
+        for (int c = 0; c < 4; c++) deco(88 + (c & 1) * 5, z + (c / 2) * 6, 88.15f + (c & 1) * 5, z + (c / 2) * 6 + 0.15f, 0, 2.8f, TRIM);
+        deco(87.8f, z - 0.2f, 93.4f, z + 6.4f, 2.8f, 2.95f, k ? RGB(60,180,200) : RGB(230,90,130));
+        table(89.5f, z + 3, 0, 1);
+    }
+    couch(50, 66, 52, 74, -1, RGB(250,190,70)); couch(50, 79, 52, 87, -1, RGB(150,110,220)); table(54.5f, 70, 0, 1); table(54.5f, 83, 0, 1);
+    wallB(68, 89, 76, 90, 1.2f, RGB(30,32,54)); deco(67.8f, 88.8f, 76.2f, 90.2f, 1.2f, 1.3f, HULL);       /* DJ booth */
+    for (int s = -1; s <= 1; s += 2) { wallB(72 + s * 6 - 1, 88, 72 + s * 6 + 1, 90, 2.2f, RGB(24,24,32)); model(0, 0, 0); for (int k = 0; k < 2; k++) tube(72 + s * 6, 0.6f + k * 1.0f, 87.9f, 0.42f, 72 + s * 6, 0.6f + k * 1.0f, 88.0f, 0.42f, 1, RGB(70,74,92)); }
+    for (int k = 0; k < 12; k++) deco(68.3f + k * 0.62f, 88.95f, 68.7f + k * 0.62f, 89, 0.3f, 0.5f + (k % 4) * 0.18f, hue[k % 5]);
+    palmPot(65, 66); palmPot(78, 66); palmPot(65, 86); palmPot(78, 86);
+
+    /* --- forward house, two storeys: dining room below, the bridge above --- */
+    cabin(60, 92, 84, 112, RGB(150,96,66));
+    for (int k = 0; k < 2; k++) { float x = 63 + k * 14; wallB(x, 97, x + 4, 105, 0.8f, RGB(120,76,50)); deco(x - 0.1f, 96.9f, x + 4.1f, 105.1f, 0.8f, 0.9f, HULL);
+        for (int q = 0; q < 4; q++) { model(0, 0, 0); tube(x + 2, 0.9f, 98 + q * 2, 0.05f, x + 2, 1.3f, 98 + q * 2, 0.02f, 1, TRIM); blob(x + 2, 1.38f, 98 + q * 2, 0.07f, 0.1f, RGB(255,200,90)); } }
+    for (int s = -1; s <= 1; s += 2) { int x = s < 0 ? 57 : 84; steps(x, 110, 0, -1, 3, 6, HULL); wallB(x, 102, x + 3, 105, 3.0f, HULL); }
+    railRun(64, 92, 84, 92, 3.2f); railRun(60, 92, 60, 102, 3.2f); railRun(84, 92, 84, 102, 3.2f);
+    railRun(60, 105, 60, 112, 3.2f); railRun(84, 105, 84, 112, 3.2f); railRun(60, 112, 84, 112, 3.2f);
+    deco(65, 108.5f, 79, 110.5f, 3.22f, 4.15f, NAVY); deco(65, 108.3f, 79, 108.5f, 4.0f, 4.1f, TRIM);    /* helm console */
+    for (int k = 0; k < 6; k++) deco(66 + k * 2.1f, 108.45f, 67.4f + k * 2.1f, 108.5f, 3.6f, 3.95f, k & 1 ? RGB(90,240,180) : RGB(90,200,255));
+    for (int k = 0; k < 2; k++) { float x = 69 + k * 6; deco(x, 105.5f, x + 1, 106.5f, 3.22f, 3.8f, RGB(150,96,58)); deco(x, 105.4f, x + 1, 105.6f, 3.8f, 4.7f, RGB(150,96,58)); }
+    deco(61, 111.6f, 83, 111.75f, 3.9f, 5.4f, GLASS);
+    for (int s = -1; s <= 1; s += 2) { deco(72 + s * 11.6f - 0.15f, 111.5f, 72 + s * 11.6f + 0.15f, 111.8f, 3.2f, 6.2f, HULL); deco(72 + s * 11.6f - 0.15f, 93, 72 + s * 11.6f + 0.15f, 93.3f, 3.2f, 6.2f, HULL); }
+    deco(60, 93, 84, 111.8f, 6.2f, 6.45f, HULL); deco(60, 92.9f, 84, 93, 6.2f, 6.35f, TRIM);
+    model(0, 0, 0); tube(72, 6.45f, 102, 0.3f, 72, 9, 102, 0.18f, 1, HULL); deco(69.5f, 101.8f, 74.5f, 102.2f, 9, 9.25f, HULL); tube(72, 9.25f, 102, 0.06f, 72, 13, 102, 0.02f, 1, RGB(220,224,234));
+    deco(66, 92.9f, 78, 93.1f, 6.45f, 8.1f, NAVY);
+    sign3d(72, 7.3f, 92.8f, 0, 0.24f, "HIGH TIDE", RGB(255,110,170));
+
+    /* --- bow: helipad with a helicopter waiting --- */
     model(0, 0, 0);
-    for (int i = 0; i < 24; i++) { float a = i * PI / 12, b = a + PI / 12, p[3] = {72, 0.02f, 41}, q[3] = {72 + cosf(a) * 8, 0.02f, 41 + sinf(a) * 8}, r[3] = {72 + cosf(b) * 8, 0.02f, 41 + sinf(b) * 8}; quad(p, q, r, r, RGB(70,80,105)); }
-    deco(69, 37, 70, 45, 0.02f, 0.05f, RGB(255,220,80)); deco(74, 37, 75, 45, 0.02f, 0.05f, RGB(255,220,80)); deco(70, 40.5f, 74, 41.5f, 0.02f, 0.05f, RGB(255,220,80));
-    /* main saloon: walk through it, or take the stairs up onto its roof */
-    shell(62, 54, 82, 72, 3, RGB(240,243,250), RGB(190,200,220), 1 | 2 | 4 | 8);
-    for (int s = -1; s <= 1; s += 2) for (int k = 0; k < 2; k++) { float x = 72 + s * 10.05f, z = 55.5f + k * 11; deco(x - 0.05f, z, x + 0.05f, z + 4, 1.0f, 2.3f, RGB(60,120,180)); }
-    wallB(66, 58, 70, 60, 0.9f, RGB(235,80,120)); wallB(74, 66, 78, 68, 0.9f, RGB(60,160,200));
-    steps(56, 57, 1, 0, 3, 6, RGB(215,220,232)); wallB(56, 60, 62, 63, 3.0f, RGB(215,220,232));   /* port stairs */
-    steps(87, 66, -1, 0, 3, 6, RGB(215,220,232)); wallB(82, 63, 88, 66, 3.0f, RGB(215,220,232));
-    solid(62, 54, 82, 72, 0); roof(62, 54, 82, 72, 3.3f);
-    wallB(62, 54, 63, 55, 3, RGB(240,243,250));
-    /* pool deck */
-    deco(65.6f, 78.6f, 78.4f, 89.4f, 0, 0.12f, RGB(240,244,250));
-    model(0, 0, 0); flat(66, 79, 78, 89, 0.14f, RGB(50,190,225));
-    for (int k = 0; k < 8; k++) flat(66.5f + k * 1.4f, 80 + k % 3 * 3, 67.3f + k * 1.4f, 80.2f + k % 3 * 3, 0.15f, RGB(190,240,255));
-    for (int k = 0; k < 4; k++) { float z = 78 + k * 3.2f; for (int s = -1; s <= 1; s += 2) { float x = 72 + s * 13; wallB(x - 1, z, x + 1, z + 1, 0.45f, RGB(250,250,250)); deco(x - 1, z, x + 1, z + 1, 0.45f, 0.55f, hue[k % 5]); } }
-    /* forward bar and bridge */
-    wallB(66, 96, 78, 98, 1.15f, RGB(120,80,56)); deco(65.8f, 95.8f, 78.2f, 98.2f, 1.15f, 1.25f, RGB(235,235,240));
-    for (int k = 0; k < 9; k++) { model(0, 0, 0); blob(66.8f + k * 1.3f, 1.45f, 97, 0.16f, 0.16f, hue[k % 5]); }
-    shell(66, 101, 78, 109, 3.4f, RGB(240,243,250), RGB(40,70,130), 1);
-    deco(67, 109, 77, 109.1f, 1.2f, 2.6f, RGB(60,120,180));
-    sign3d(72, 4, 100.5f, 0, 0.26f, "HIGH TIDE", RGB(255,90,160));
-    model(0, 0, 0); tube(72, 3.7f, 105, 0.15f, 72, 9, 105, 0.08f, 1, RGB(225,230,240)); deco(70, 104.9f, 74, 105.1f, 7.4f, 7.55f, RGB(225,230,240));
-    crate(54, 74); crate(88, 48); crate(52, 36); barrel(92.5f, 70.5f, RGB(60,110,170));
-    startAt(72, 44);
-    addChest(72, 0, 63); addChest(52, 0, 90); addChest(92, 0, 90); addChest(72, 3.3f, 63); addChest(72, 0, 104);
+    for (int i = 0; i < 28; i++) { float a = i * PI / 14, b = a + PI / 14, p[3] = {72, 0.02f, 121}, q[3] = {72 + cosf(a) * 7, 0.02f, 121 + sinf(a) * 7}, r[3] = {72 + cosf(b) * 7, 0.02f, 121 + sinf(b) * 7};
+        quad(p, q, r, r, RGB(62,72,98));
+        float t[3] = {72 + cosf(a) * 7.5f, 0.025f, 121 + sinf(a) * 7.5f}, u[3] = {72 + cosf(b) * 7.5f, 0.025f, 121 + sinf(b) * 7.5f}; quad(q, t, u, r, RGB(250,210,60)); }
+    drawHeli(72, 0.03f, 121, PI * 0.5f, 0.6f); solid(68, 120, 74, 122, 2.2f);
+    crate(56, 112); crate(86, 112); barrel(64.5f, 118.5f, RGB(60,110,170)); barrel(79.5f, 118.5f, RGB(236,90,70));
+    model(0, 0, 0); tube(72, 0, 131, 0.1f, 72, 3.4f, 132.5f, 0.06f, 1, HULL);
+    { float a[3] = {72, 3.4f, 132.5f}, b[3] = {72, 2.6f, 132.1f}, c[3] = {74, 3.0f, 132.3f}; quad(a, b, c, c, RGB(255,90,160)); }
+
+    startAt(72, 18);
+    addChest(72, 0, 55); addChest(52, 0, 92); addChest(92, 0, 64); addChest(72, 3.22f, 50); addChest(72, 3.22f, 101); addChest(72, 0, 108); addChest(72, 0, 128);
 }
 
 /* ---------- Terminus: a mountain rail halt with a train that does not stop ---------- */
@@ -1662,6 +1972,22 @@ static void terminus(void) {
         if (fabsf(z - 72) < 14) continue;                     /* leave the cutting open for the train */
         tube(x, -1, z, 15, x, h, z, 0.3f, 1, RGB(104,112,132)); tube(x, h * 0.68f, z, 15 * 0.34f, x, h + 0.2f, z, 0.3f, 1, RGB(238,242,250)); }
     paint(-60, 70, 30, 74, -0.01f, RGB(84,74,70), 4); paint(114, 70, 200, 74, -0.01f, RGB(84,74,70), 4);
+    /* footbridge: stairs to both canopies and a span over the line */
+    for (int s_ = 0; s_ < 2; s_++) { int z = s_ ? 80 : 61;
+        steps(109, z, -1, 0, 3, 8, RGB(70,128,118));
+        for (int k = 0; k < 8; k++) deco(109 - k, z + (s_ ? 2.9f : 0), 110 - k, z + (s_ ? 3 : 0.1f), 0.5f * (k + 1), 0.5f * (k + 1) + 0.9f, RGB(240,210,90)); }
+    roof(92, 65, 96, 79, 4.3f); deco(92, 65, 96, 79, 4.05f, 4.3f, RGB(70,128,118));
+    for (int k = 0; k <= 7; k++) for (int s_ = 0; s_ < 2; s_++) deco(92 + s_ * 3.9f, 65 + k * 1.98f, 92.1f + s_ * 3.9f, 65.1f + k * 1.98f, 4.3f, 5.3f, RGB(240,210,90));
+    for (int s_ = 0; s_ < 2; s_++) deco(91.98f + s_ * 3.9f, 65, 92.12f + s_ * 3.9f, 79, 5.3f, 5.4f, RGB(240,210,90));
+    /* platform furniture */
+    for (int k = 0; k < 5; k++) { bench(46 + k * 11, 63.6f, RGB(150,100,62)); bench(46 + k * 11, 80, RGB(150,100,62)); lampPost(41 + k * 13, 66.3f, RGB(255,226,160)); lampPost(41 + k * 13, 77.7f, RGB(255,226,160)); }
+    for (int k = 0; k < 9; k++) { float x = 45 + k * 6.3f, z = k & 1 ? 59.6f : 83.6f; deco(x, z, x + 0.7f, z + 0.45f, 0.5f, 1.05f, hue[k % 5]); deco(x + 0.2f, z + 0.18f, x + 0.5f, z + 0.27f, 1.05f, 1.2f, RGB(40,36,40)); }
+    fence(34, 56, 54, 56, RGB(226,230,238)); fence(90, 56, 108, 56, RGB(226,230,238)); fence(34, 88, 108, 88, RGB(226,230,238));
+    for (int i = 0; i < 70; i++) { float x = 31 + rand() % 80, z = i & 1 ? 33 + rand() % 24 : 88 + rand() % 22, q = 0.8f + rand() % 20 * 0.1f;
+        if (freeAt(x, z) && freeAt(x + q, z + q)) { model(0, 0, 0); flat(x, z, x + q * 1.6f, z + q, 0.018f, RGB(236,240,250)); } }
+    pine(33.5f, 34.5f, 6, 1); pine(36.5f, 58.5f, 5, 1); pine(108.5f, 34.5f, 7, 1); pine(110.5f, 56.5f, 5, 1); pine(33.5f, 86.5f, 6, 1); pine(110.5f, 111.5f, 6, 1); pine(62.5f, 111.5f, 5, 1); pine(50.5f, 34.5f, 5, 1);
+    for (int i = 0; i < 46; i++) { float t = i * 1.9f; pine(31 + i * 37 % 84, i & 1 ? 26 - i % 4 : 118 + i % 4, 6 + sinf(t) * 2, 0); if (i < 30 && (i * 2.9f < 64 || i * 2.9f > 80)) pine(i & 1 ? 26 : 118, 30 + i * 2.9f, 6 + cosf(t) * 2, 0); }
+    wreck(96, 46, RGB(180,60,50)); pallets(62, 99); pallets(63.5f, 99.5f); tyres(34.5f, 98.5f);
     trainT = 0; trainX = -999;
     startAt(82, 55);
     addChest(72, 0, 48); addChest(44, 0.5f, 80); addChest(100, 0.5f, 62); addChest(97, 0, 97); addChest(40, 0, 106);
@@ -1696,7 +2022,7 @@ static void dustwater(void) {
     shell(46, 52, 62, 64, 3.6f, RGB(222,188,140), RGB(150,72,54), 2 | 8);
     sign3d(54, 4.1f, 64.5f, 1, 0.26f, "CANTINA", RGB(120,40,30));
     wallB(49, 56, 57, 57, 1.1f, RGB(120,80,50));
-    steps(40, 52, 0, 1, 3, 6, RGB(150,108,72)); wallB(40, 58, 46, 62, 3.0f, RGB(150,108,72));
+    steps(40, 52, 0, 1, 3, 8, RGB(150,108,72)); wallB(40, 60, 46, 63, 4.0f, RGB(150,108,72));
     roof(46, 52, 62, 64, 3.9f); addChest(54, 3.9f, 58);
     /* barn */
     shell(84, 84, 102, 102, 5, RGB(166,66,50), RGB(112,86,70), 1 | 4 | 2);
@@ -1722,6 +2048,20 @@ static void dustwater(void) {
     barrel(63.5f, 66.5f, RGB(140,86,50)); barrel(82.5f, 96.5f, RGB(140,86,50)); barrel(99.5f, 60.5f, RGB(140,86,50)); crate(76, 40); crate(40, 80);
     model(0, 0, 0);
     for (int i = 0; i < 40; i++) { float a = i * PI / 20, q = 60 + i * 11 % 19; blob(72 + cosf(a) * q, -1, 72 + sinf(a) * q, 9 + i % 5, 6 + i * 3 % 9, RGB(182,118,80)); }
+    /* porches, lanterns and frontier clutter */
+    { static const float porch[5][5] = {{84,58,98,60,3.0f}, {46,84,58,86,3.0f}, {82,86,84,100,3.2f}, {62,54,64,62,3.0f}, {82,48,84,56,3.0f}};
+      for (int i = 0; i < 5; i++) { const float *p = porch[i]; unsigned c = i & 1 ? RGB(120,70,52) : RGB(150,96,60);
+          deco(p[0], p[1], p[2], p[3], p[4], p[4] + 0.14f, c); deco(p[0], p[1], p[2], p[3], 0.01f, 0.09f, RGB(150,110,72));
+          for (int k = 0; k < 4; k++) { float x = k & 1 ? p[2] - 0.16f : p[0], z = k & 2 ? p[3] - 0.16f : p[1]; deco(x, z, x + 0.16f, z + 0.16f, 0, p[4], RGB(100,68,46)); } } }
+    bulbs(66, 4.2f, 66, 78, 4.2f, 66); bulbs(66, 4.2f, 78, 78, 4.2f, 78); bulbs(66, 4.2f, 66, 66, 4.2f, 78); bulbs(78, 4.2f, 66, 78, 4.2f, 78);
+    for (int k = 0; k < 4; k++) { float x = k & 1 ? 78 : 66, z = k & 2 ? 78 : 66; model(0, 0, 0); tube(x, 0, z, 0.1f, x, 4.3f, z, 0.07f, 1, RGB(100,68,46)); }
+    tufts(520, 31, 31, 113, 113, RGB(186,148,78)); pebbles(500, 31, 31, 113, 113, RGB(150,108,74));
+    for (int i = 0; i < 14; i++) { float x = 34 + i * 41 % 74, z = 33 + i * 67 % 76; if (freeAt(x, z)) { model(0, 0, 0); for (int k = 0; k < 9; k++) { float a = k * 0.7f; tube(x - cosf(a) * 0.45f, 0.45f - sinf(a) * 0.4f, z - sinf(a * 2) * 0.3f, 0.025f, x + cosf(a) * 0.45f, 0.45f + sinf(a) * 0.4f, z + sinf(a * 2) * 0.3f, 0.025f, 1, RGB(150,108,66)); } shadow(x, z, 0.6f); } }
+    fence(86, 61, 96, 61, RGB(110,76,50)); fence(48, 82, 56, 82, RGB(110,76,50)); fence(33, 46, 33, 62, RGB(110,76,50)); fence(105, 80, 105, 96, RGB(110,76,50));
+    for (int k = 0; k < 5; k++) { lampPost(66.8f, 34 + k * 7, RGB(255,190,100)); lampPost(77.2f, 84 + k * 6, RGB(255,190,100)); }
+    bench(88, 58.8f, RGB(130,88,56)); bench(49, 84.8f, RGB(130,88,56)); pallets(100, 79); tyres(42.5f, 94.5f);
+    rubble(35, 66, RGB(196,148,104)); rubble(108, 62, RGB(196,148,104)); rubble(60, 108, RGB(196,148,104)); rubble(92, 34, RGB(196,148,104));
+    cactus(44.5f, 108.5f); cactus(96.5f, 108.5f); cactus(33.5f, 66.5f); cactus(108.5f, 46.5f);
     addBike(77, 46); addBike(79.5f, 46);
     startAt(72, 40);
     addChest(52, 0, 93); addChest(91, 0, 52); addChest(93, 0, 90); addChest(36, 0, 36);
@@ -1761,6 +2101,20 @@ static void derrick(void) {
     crate(58, 46); crate(60, 47); crate(106, 106); crate(34, 34);
     model(0, 0, 0);
     for (int i = 0; i < 40; i++) { float a = i * PI / 20, q = 62 + i * 11 % 19; blob(72 + cosf(a) * q, -1, 72 + sinf(a) * q, 9 + i % 5, 5 + i * 3 % 7, RGB(160,108,74)); }
+    /* yard details */
+    pebbles(600, 31, 31, 113, 113, RGB(100,76,60)); tufts(160, 31, 31, 113, 113, RGB(150,122,72));
+    for (int i = 0; i < 22; i++) { float x = 36 + i * 29 % 70, z = 36 + i * 53 % 70; if (freeAt(x, z)) disc(x, 0.014f, z, 0.5f + i % 4 * 0.35f, RGBA(32,24,28,255)); }
+    for (int k = 0; k < 4; k++) { float x = k & 1 ? 110 : 34, z = k & 2 ? 110 : 34; model(0, 0, 0); tube(x, 0, z, 0.18f, x, 9, z, 0.1f, 1, RGB(120,124,138)); box(x, 9.2f, z, 0.9f, 0.3f, 0.2f, RGB(60,62,74));
+        for (int j = -1; j <= 1; j++) box(x + j * 0.55f, 9.2f, z + (k & 2 ? -0.22f : 0.22f), 0.2f, 0.18f, 0.03f, RGB(255,246,205)); glowPool(x + (k & 1 ? -5 : 5), z + (k & 2 ? -5 : 5), 9, RGBA(255,224,160,60)); }
+    for (int k = 0; k < 6; k++) { float y = 3.3f, x = 68 + k * 1.6f; deco(x, 67.9f, x + 0.1f, 68, 3, y + 0.7f, RGB(240,200,60)); }
+    deco(68, 67.9f, 76, 68, 3.95f, 4.05f, RGB(240,200,60));
+    for (int k = 0; k < 16; k++) deco(68 + k * 0.5f, 67.96f, 68.25f + k * 0.5f, 68, 2.65f, 2.95f, k & 1 ? RGB(30,28,30) : RGB(250,196,40));
+    model(0, 0, 0); tube(108, 0, 70, 0.6f, 108, 12, 70, 0.4f, 1, RGB(120,86,70)); solid(107, 69, 109, 71, 12);
+    tube(108, 12, 70, 0.45f, 108, 13.6f, 70.2f, 0.05f, 1, RGB(255,140,30)); tube(108, 12, 70, 0.28f, 108, 13, 69.9f, 0.04f, 1, RGB(255,230,90)); glowPool(108, 70, 8, RGBA(255,130,30,80));
+    for (int k = 0; k < 3; k++) { model(0, 0, 0); tube(30.8f, 0.8f + k * 0.55f, 34, 0.2f, 30.8f, 0.8f + k * 0.55f, 110, 0.2f, 1, k == 1 ? RGB(190,70,44) : RGB(120,124,132)); }
+    wreck(62, 36, RGB(206,150,50)); wreck(88, 82, RGB(96,110,120));
+    pallets(54, 80); pallets(96, 56); pallets(97.5f, 56.4f); tyres(44.5f, 56.5f); tyres(80.5f, 106.5f); tyres(81.6f, 107); rubble(66, 108, RGB(140,110,90)); rubble(108, 92, RGB(140,110,90));
+    fence(40, 82, 40, 90, RGB(120,116,120)); fence(104, 56, 110, 56, RGB(120,116,120));
     addBike(80, 34); addBike(82.5f, 34);
     startAt(72, 40);
     addChest(46, 0, 42); addChest(96, 0, 70); addChest(51, 0, 66); addChest(100, 0, 108);
@@ -1808,12 +2162,632 @@ static void skyline(void) {
     for (int k = 0; k < 8; k++) { int x = ac[k][0], z = ac[k][1]; wallB(x, z, x + 4, z + 3, 1.4f, RGB(196,200,210)); deco(x + 0.3f, z - 0.02f, x + 3.7f, z, 0.3f, 1.1f, RGB(80,84,96)); }
     sign3d(97, 4.6f, 68.6f, 1, 0.34f, "SKYLINE", RGB(255,240,220));
     crate(108, 34); crate(34, 108); barrel(58.5f, 58.5f, RGB(60,110,170)); barrel(86.5f, 86.5f, RGB(200,80,40));
+    /* rooftop fittings */
+    pebbles(350, 31, 31, 113, 113, RGB(110,108,116));
+    for (int k = 0; k < 18; k++) { float x = 33 + k * 4.6f; for (int e = 0; e < 2; e++) deco(x, e ? 113.55f : 30.3f, x + 0.3f, e ? 113.7f : 30.45f, 0.1f, 0.4f, k & 1 ? RGB(90,220,255) : RGB(255,90,170)); }
+    for (int k = 0; k < 2; k++) { float x = k ? 104 : 38, z = k ? 34 : 62;                     /* water tanks on legs */
+        for (int j = 0; j < 4; j++) deco(x + (j & 1) * 2.6f, z + (j / 2) * 2.6f, x + 0.2f + (j & 1) * 2.6f, z + 0.2f + (j / 2) * 2.6f, 0, 2.2f, RGB(80,84,96));
+        model(0, 0, 0); tube(x + 1.4f, 2.2f, z + 1.4f, 1.8f, x + 1.4f, 4.8f, z + 1.4f, 1.8f, 1, RGB(150,104,72)); tube(x + 1.4f, 4.8f, z + 1.4f, 1.9f, x + 1.4f, 5.7f, z + 1.4f, 0.1f, 1, RGB(90,70,70));
+        solid((int)x, (int)z, (int)x + 3, (int)z + 3, 2.2f); }
+    for (int i = 0; i < 4; i++) for (int j = 0; j < 2; j++) { float x = 56 + i * 3.4f, z = 107 + j * 2.4f; float a[3] = {x, 0.4f, z}, b[3] = {x + 3, 0.4f, z}, c[3] = {x + 3, 1.3f, z + 1.6f}, d[3] = {x, 1.3f, z + 1.6f}; model(0, 0, 0); quad(a, b, c, d, RGB(36,52,110)); deco(x + 1.45f, z, x + 1.55f, z + 0.05f, 0, 0.4f, RGB(180,184,196)); }
+    for (int k = 0; k < 10; k++) { float x = 62 + k * 2.3f; model(0, 0, 0); tube(x, 0, 33, 0.35f, x, 0.7f, 33, 0.42f, 1, RGB(200,110,80)); blob(x, 1.15f, 33, 0.5f, 0.55f, k & 1 ? RGB(60,150,90) : RGB(90,170,80)); }
+    for (int k = 0; k < 3; k++) { wallB(108, 74 + k * 8, 111, 77 + k * 8, 1.0f, RGB(170,176,188)); model(0, 0, 0); tube(109.5f, 1.0f, 75.5f + k * 8, 1.1f, 109.5f, 1.18f, 75.5f + k * 8, 1.1f, 1, RGB(60,64,76)); }
+    deco(58, 30.4f, 58.3f, 30.7f, 0, 6, RGB(60,62,76)); deco(86, 30.4f, 86.3f, 30.7f, 0, 6, RGB(60,62,76)); deco(56, 30.3f, 88, 30.6f, 3.2f, 6.4f, RGB(26,22,48));
+    sign3d(72, 4.8f, 30.7f, 1, 0.42f, "VICE FM", RGB(255,90,170));
+    bench(62, 62, RGB(150,100,70)); bench(82, 82, RGB(150,100,70)); pallets(92, 90); pallets(56, 54); tyres(90.5f, 108.5f);
+    bulbs(38, 4.6f, 76, 56, 4.6f, 76); bulbs(88, 4.6f, 68, 106, 4.6f, 68); fence(92, 92, 104, 92, RGB(250,150,40)); fence(92, 92, 92, 104, RGB(250,150,40));
     startAt(72, 52);
     addChest(46, 0, 94); addChest(100, 0, 50); addChest(48, 0, 48); addChest(108, 0, 108);
 }
 
 /* ---------- Ice skaters (grown-up figure skaters practising their routines) ---------- */
 static struct { float x, z, yaw, spin; } skater[12];
+static void draw(const Vert *base, int first, int count) {
+    for (; count > 0; first += 30000, count -= 30000) {
+        const char *p = (const char *)base + first * sizeof(Vert);
+        glVertexPointer(3, GL_FLOAT, sizeof(Vert), p);
+        glColorPointer(4, GL_UNSIGNED_BYTE, sizeof(Vert), p + offsetof(Vert, c));
+        glDrawArrays(GL_TRIANGLES, 0, count > 30000 ? 30000 : count);
+    }
+}
+/* ---------- High-detail people: smooth meshes built once at start-up, then posed with matrices ---------- */
+enum { TOP_BLAZER, TOP_CROP, TOP_BIKINI, TOP_TEE, TOP_DRESS, TOP_SKATE };
+enum { BOT_TROUSER, BOT_PENCIL, BOT_SHORTS, BOT_SKIRT, BOT_NONE };
+enum { HAIR_LONG, HAIR_WAVY, HAIR_PONY, HAIR_BOB, HAIR_SHORT };
+enum { SHOE_HEEL, SHOE_BOOT, SHOE_SNEAK, SHOE_SKATE };
+typedef struct { int man, top, bot, hair, shades, shoe; unsigned skin, hc, tc, bc, sc, lip, iris; } Look;
+#define LOOKS 14
+#define SK1 RGB(247,208,180)
+#define SK2 RGB(226,176,138)
+#define SK3 RGB(184,128,94)
+#define BLONDE RGB(238,203,118)
+#define PLAT RGB(250,226,162)
+#define BRUN RGB(92,56,36)
+#define DARK RGB(48,32,28)
+#define AUBURN RGB(150,72,40)
+static const Look looks[LOOKS] = {
+    {0, TOP_BLAZER, BOT_PENCIL,  HAIR_LONG,  1, SHOE_HEEL,  SK1, BLONDE, RGB(26,26,34),    RGB(26,26,34),    RGB(14,12,18),    RGB(196,42,62),  RGB(70,130,190)},
+    {0, TOP_BLAZER, BOT_TROUSER, HAIR_WAVY,  1, SHOE_HEEL,  SK2, BRUN,   RGB(24,24,30),    RGB(24,24,30),    RGB(14,12,18),    RGB(170,40,60),  RGB(100,62,38)},
+    {0, TOP_BLAZER, BOT_PENCIL,  HAIR_BOB,   1, SHOE_HEEL,  SK1, PLAT,   RGB(30,38,68),    RGB(30,38,68),    RGB(14,12,18),    RGB(205,50,80),  RGB(70,130,190)},
+    {0, TOP_CROP,   BOT_SHORTS,  HAIR_PONY,  0, SHOE_BOOT,  SK1, BLONDE, RGB(255,70,150),  RGB(78,118,170),  RGB(240,238,232), RGB(214,74,100), RGB(70,130,190)},
+    {0, TOP_CROP,   BOT_SKIRT,   HAIR_WAVY,  0, SHOE_BOOT,  SK2, BRUN,   RGB(245,245,248), RGB(30,28,38),    RGB(36,30,34),    RGB(178,62,72),  RGB(100,62,38)},
+    {0, TOP_BIKINI, BOT_SHORTS,  HAIR_WAVY,  0, SHOE_SNEAK, SK2, PLAT,   RGB(40,170,235),  RGB(96,140,190),  RGB(248,248,250), RGB(214,80,100), RGB(60,150,130)},
+    {0, TOP_DRESS,  BOT_NONE,    HAIR_LONG,  0, SHOE_HEEL,  SK3, DARK,   RGB(205,30,55),   RGB(205,30,55),   RGB(25,18,24),    RGB(160,36,52),  RGB(80,50,32)},
+    {0, TOP_CROP,   BOT_TROUSER, HAIR_PONY,  0, SHOE_SNEAK, SK1, AUBURN, RGB(170,120,235), RGB(66,96,148),   RGB(248,248,250), RGB(200,70,92),  RGB(80,140,90)},
+    {1, TOP_BLAZER, BOT_TROUSER, HAIR_SHORT, 1, SHOE_BOOT,  SK2, DARK,   RGB(40,42,54),    RGB(40,42,54),    RGB(60,36,26),    RGB(170,108,96), RGB(80,50,32)},
+    {1, TOP_TEE,    BOT_TROUSER, HAIR_SHORT, 0, SHOE_SNEAK, SK1, BRUN,   RGB(236,236,240), RGB(56,82,128),   RGB(236,236,240), RGB(180,112,100),RGB(70,130,190)},
+    {1, TOP_TEE,    BOT_SHORTS,  HAIR_SHORT, 0, SHOE_SNEAK, SK3, DARK,   RGB(32,32,40),    RGB(160,146,112), RGB(230,60,60),   RGB(130,78,70),  RGB(80,50,32)},
+    {0, TOP_SKATE,  BOT_NONE,    HAIR_PONY,  0, SHOE_SKATE, SK1, BLONDE, RGB(240,62,140),  RGB(240,62,140),  RGB(250,250,252), RGB(206,62,90),  RGB(70,130,190)},
+    {0, TOP_SKATE,  BOT_NONE,    HAIR_LONG,  0, SHOE_SKATE, SK2, BRUN,   RGB(52,160,235),  RGB(52,160,235),  RGB(250,250,252), RGB(190,56,80),  RGB(100,62,38)},
+    {0, TOP_SKATE,  BOT_NONE,    HAIR_WAVY,  0, SHOE_SKATE, SK3, DARK,   RGB(150,90,225),  RGB(150,90,225),  RGB(250,250,252), RGB(160,46,70),  RGB(80,50,32)},
+};
+enum { P_BODY, P_LEGL, P_LEGR, P_ARML, P_ARMR, PARTS };
+static struct { int first, count; } mesh[LOOKS][3][PARTS];
+static GLuint cvbo;
+static int lod;                                   /* 0 close, 1 middle, 2 far */
+
+static unsigned lite(unsigned c, float nx, float ny, float nz) {      /* warm key from above and in front */
+    float d = nx * 0.28f + ny * 0.62f + nz * 0.73f;
+    float k = 0.74f + 0.34f * fmaxf(0, d) + 0.06f * fminf(0, d);
+    float rim = fmaxf(0, fabsf(nx) - 0.72f) * 0.55f;                  /* sunset edge light */
+    float r = (c & 255) * (k + rim * 0.5f), g = ((c >> 8) & 255) * (k + rim * 0.22f), b = ((c >> 16) & 255) * (k + 0.04f + rim * 0.2f);
+    return RGBA(fminf(r, 255), fminf(g, 255), fminf(b, 255), 255);
+}
+/* a grid of points becomes a smooth surface; rows may be coloured in bands or per point */
+#define GR 48
+#define GC 34
+static float gp[GR][GC][3], gn[GR][GC][3];
+static unsigned gc[GR][GC];
+static void surface(int rows, int cols, int closed, int soft) {
+    int w = closed ? cols : cols - 1;
+    for (int i = 0; i < rows; i++) {
+        float mid[3] = {0, 0, 0};
+        for (int j = 0; j < cols; j++) for (int k = 0; k < 3; k++) mid[k] += gp[i][j][k] / cols;
+        for (int j = 0; j < cols; j++) {
+            int a = i > 0 ? i - 1 : i, b = i < rows - 1 ? i + 1 : i;
+            int c = closed ? (j + cols - 1) % cols : (j > 0 ? j - 1 : j), d = closed ? (j + 1) % cols : (j < cols - 1 ? j + 1 : j);
+            float u[3], v[3], n[3], out = 0;
+            for (int k = 0; k < 3; k++) { u[k] = gp[b][j][k] - gp[a][j][k]; v[k] = gp[i][d][k] - gp[i][c][k]; }
+            n[0] = u[1] * v[2] - u[2] * v[1]; n[1] = u[2] * v[0] - u[0] * v[2]; n[2] = u[0] * v[1] - u[1] * v[0];
+            float l = sqrtf(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+            for (int k = 0; k < 3; k++) out += n[k] * (gp[i][j][k] - mid[k]);
+            if (l < 1e-9f) { n[0] = n[2] = 0; n[1] = i ? 1 : -1; l = 1; out = 1; }
+            for (int k = 0; k < 3; k++) gn[i][j][k] = (out < 0 ? -n[k] : n[k]) / l;
+        }
+    }
+    for (int i = 0; i + 1 < rows; i++)
+        for (int j = 0; j < w; j++) {
+            int j1 = (j + 1) % cols;
+            const int q[6][2] = {{i,j},{i,j1},{i+1,j1},{i,j},{i+1,j1},{i+1,j}};
+            for (int k = 0; k < 6; k++) {
+                int a = q[k][0], b = q[k][1];
+                unsigned col = soft ? gc[a][b] : gc[i][j];
+                add(gp[a][b][0], gp[a][b][1], gp[a][b][2], lite(col, gn[a][b][0], gn[a][b][1], gn[a][b][2]));
+            }
+        }
+}
+/* round limb or strand through a list of points */
+static void limb(int n, const float p[][3], const float *r, const unsigned *col, int sides_, float flatZ) {
+    int rows = 0;
+    for (int i = -1; i <= n; i++) {
+        int k = i < 0 ? 0 : (i >= n ? n - 1 : i), a = k > 0 ? k - 1 : k, b = k < n - 1 ? k + 1 : k;
+        float t[3] = {p[b][0] - p[a][0], p[b][1] - p[a][1], p[b][2] - p[a][2]};
+        float l = sqrtf(t[0] * t[0] + t[1] * t[1] + t[2] * t[2]) + 1e-6f;
+        for (int q = 0; q < 3; q++) t[q] /= l;
+        float ref[3] = {0, 0, 1};
+        if (fabsf(t[2]) > 0.9f) { ref[0] = 0; ref[1] = 1; ref[2] = 0; }
+        float u[3] = {t[1] * ref[2] - t[2] * ref[1], t[2] * ref[0] - t[0] * ref[2], t[0] * ref[1] - t[1] * ref[0]};
+        float ul = sqrtf(u[0] * u[0] + u[1] * u[1] + u[2] * u[2]) + 1e-6f;
+        for (int q = 0; q < 3; q++) u[q] /= ul;
+        float v[3] = {u[1] * t[2] - u[2] * t[1], u[2] * t[0] - u[0] * t[2], u[0] * t[1] - u[1] * t[0]};
+        float rad = r[k], push = 0;
+        if (i < 0) { rad = r[0] * 0.12f; push = -r[0] * 0.8f; }              /* rounded ends */
+        if (i >= n) { rad = r[n - 1] * 0.12f; push = r[n - 1] * 0.8f; }
+        for (int j = 0; j < sides_; j++) {
+            float an = j * 2 * PI / sides_, c = cosf(an) * rad, s = sinf(an) * rad * flatZ;
+            for (int q = 0; q < 3; q++) gp[rows][j][q] = p[k][q] + u[q] * c + v[q] * s + t[q] * push;
+            gc[rows][j] = col[i < 0 ? 0 : (i >= n - 1 ? n - 1 : i)];
+        }
+        rows++;
+    }
+    surface(rows, sides_, 1, 0);
+}
+/* a lock of hair: the same, but along a smooth curve */
+static void lock(int n, const float p[][3], const float *r, const unsigned *col, int sides_, float flatZ) {
+    int sub = lod == 0 ? 4 : (lod == 1 ? 2 : 1), m = 0;
+    float q[40][3], qr[40]; unsigned qc[40];
+    for (int i = 0; i + 1 < n; i++)
+        for (int k = 0; k < sub + (i == n - 2); k++) {
+            float t = (float)k / sub, t2 = t * t, t3 = t2 * t;
+            int a = i ? i - 1 : 0, d = i + 2 < n ? i + 2 : n - 1;
+            for (int j = 0; j < 3; j++)
+                q[m][j] = 0.5f * (2 * p[i][j] + (p[i+1][j] - p[a][j]) * t + (2 * p[a][j] - 5 * p[i][j] + 4 * p[i+1][j] - p[d][j]) * t2
+                                  + (3 * p[i][j] - p[a][j] - 3 * p[i+1][j] + p[d][j]) * t3);
+            qr[m] = r[i] + (r[i+1] - r[i]) * t; qc[m] = col[i]; m++;
+        }
+    limb(m, q, qr, qc, sides_, flatZ);
+}
+static void seg(float ax, float ay, float az, float ar, float bx, float by, float bz, float br, unsigned c, int sides_) {
+    float p[2][3] = {{ax, ay, az}, {bx, by, bz}}, r[2] = {ar, br};
+    unsigned col[2] = {c, c};
+    limb(2, p, r, col, sides_, 1);
+}
+static void orb(float x, float y, float z, float rx_, float ry_, float rz_, unsigned c) {
+    int s = lod == 0 ? 12 : (lod == 1 ? 8 : 5), r = lod == 0 ? 8 : (lod == 1 ? 5 : 4);
+    for (int i = 0; i < r; i++) {
+        float t = -PI / 2 + PI * i / (r - 1);
+        for (int j = 0; j < s; j++) {
+            float a = j * 2 * PI / s;
+            gp[i][j][0] = x + cosf(t) * cosf(a) * rx_; gp[i][j][1] = y + sinf(t) * ry_; gp[i][j][2] = z + cosf(t) * sinf(a) * rz_;
+            gc[i][j] = c;
+        }
+    }
+    surface(r, s, 1, 0);
+}
+/* torso and head profiles: {y, half width, depth in front, depth behind, centre z} */
+static void profile(const float (*t)[5], int n, float y, float *out) {
+    int k = 0;
+    while (k < n - 2 && y > t[k + 1][0]) k++;
+    float f = fminf(1, fmaxf(0, (y - t[k][0]) / (t[k + 1][0] - t[k][0])));
+    for (int i = 0; i < 4; i++) out[i] = t[k][i + 1] + (t[k + 1][i + 1] - t[k][i + 1]) * f;
+}
+static const float femT[13][5] = {{0.86f,0.10f,0.07f,0.08f,0}, {0.91f,0.168f,0.095f,0.125f,0}, {0.99f,0.172f,0.098f,0.128f,0},
+    {1.07f,0.134f,0.088f,0.098f,0}, {1.14f,0.114f,0.080f,0.080f,0}, {1.21f,0.124f,0.088f,0.084f,0}, {1.29f,0.140f,0.106f,0.094f,0},
+    {1.35f,0.147f,0.130f,0.098f,0}, {1.42f,0.155f,0.108f,0.096f,0}, {1.48f,0.170f,0.078f,0.090f,0}, {1.52f,0.150f,0.064f,0.080f,0},
+    {1.555f,0.072f,0.050f,0.060f,0}, {1.575f,0.040f,0.040f,0.045f,0}};
+static const float manT[13][5] = {{0.86f,0.10f,0.08f,0.09f,0}, {0.91f,0.160f,0.105f,0.115f,0}, {0.99f,0.156f,0.100f,0.110f,0},
+    {1.07f,0.146f,0.096f,0.098f,0}, {1.14f,0.146f,0.096f,0.096f,0}, {1.21f,0.160f,0.105f,0.104f,0}, {1.29f,0.182f,0.122f,0.116f,0},
+    {1.36f,0.200f,0.128f,0.120f,0}, {1.43f,0.214f,0.116f,0.116f,0}, {1.49f,0.222f,0.092f,0.108f,0}, {1.535f,0.180f,0.074f,0.090f,0},
+    {1.57f,0.090f,0.060f,0.070f,0}, {1.59f,0.052f,0.050f,0.055f,0}};
+static const float headT[11][5] = {{1.618f,0.006f,0.006f,0.0f,0.058f}, {1.634f,0.040f,0.040f,0.050f,0.040f}, {1.660f,0.063f,0.082f,0.064f,0.012f},
+    {1.692f,0.078f,0.096f,0.078f,0.004f}, {1.728f,0.088f,0.098f,0.094f,0}, {1.765f,0.093f,0.094f,0.104f,0}, {1.800f,0.094f,0.097f,0.108f,0},
+    {1.832f,0.088f,0.092f,0.104f,0}, {1.860f,0.072f,0.073f,0.088f,-0.004f}, {1.880f,0.046f,0.044f,0.058f,-0.006f}, {1.890f,0.004f,0.004f,0.004f,-0.008f}};
+static const Look *lk;
+static float bodyFront(float y, float x) {             /* front surface of the chest at (x, y) */
+    float o[4];
+    profile(lk->man ? manT : femT, 13, y, o);
+    float u = fminf(0.98f, fabsf(x) / o[0]);
+    return o[3] + o[1] * sqrtf(1 - u * u);
+}
+static float faceFront(float y, float x) {
+    float o[4];
+    profile(headT, 11, y, o);
+    float u = fminf(0.96f, fabsf(x) / (o[0] * (lk->man ? 1.07f : 1.035f)));
+    return o[3] + o[1] * sqrtf(1 - u * u);
+}
+/* a ribbon lying on the chest or face */
+static void ribbon(int face, float y0, float x0a, float x0b, float y1, float x1a, float x1b, float off, unsigned c) {
+    int n = lod == 0 ? 6 : 3;
+    for (int i = 0; i < n; i++) {
+        float p[4][3];
+        for (int k = 0; k < 4; k++) {
+            float t = (float)(i + (k > 1)) / n, y = y0 + (y1 - y0) * t;
+            float a = x0a + (x1a - x0a) * t, b = x0b + (x1b - x0b) * t, x = (k == 1 || k == 2) ? b : a;
+            p[k][0] = x; p[k][1] = y; p[k][2] = (face ? faceFront(y, x) : bodyFront(y, x)) + off;
+        }
+        static const int o[6] = {0,1,2,0,2,3};
+        for (int k = 0; k < 6; k++) add(p[o[k]][0], p[o[k]][1], p[o[k]][2], lite(c, 0, 0.25f, 0.95f));
+    }
+}
+/* flat oval on the face, following its curve */
+static void oval(float cx, float cy, float rx_, float ry_, float off, unsigned c, int glossy) {
+    int n = lod == 0 ? 14 : 8;
+    for (int i = 0; i < n; i++) {
+        float a = i * 2 * PI / n, b = (i + 1) * 2 * PI / n;
+        float x1 = cx + cosf(a) * rx_, y1 = cy + sinf(a) * ry_, x2 = cx + cosf(b) * rx_, y2 = cy + sinf(b) * ry_;
+        add(cx, cy, faceFront(cy, cx) + off + 0.0006f, glossy ? shade(c, 1) : c);
+        add(x1, y1, faceFront(y1, x1) + off, c);
+        add(x2, y2, faceFront(y2, x2) + off, c);
+    }
+}
+static unsigned blend2(unsigned a, unsigned b, float t) {
+    float u = 1 - t;
+    return RGB((a & 255) * u + (b & 255) * t, ((a >> 8) & 255) * u + ((b >> 8) & 255) * t, ((a >> 16) & 255) * u + ((b >> 16) & 255) * t);
+}
+static unsigned cloth(float y, float x, float front) {        /* what covers the torso at this height */
+    const Look *L = lk;
+    switch (L->top) {
+    case TOP_BLAZER: return y < 1.0f ? L->bc : L->tc;
+    case TOP_TEE:    return y < 1.02f ? L->bc : L->tc;
+    case TOP_DRESS:  return y > 1.455f ? L->skin : L->tc;
+    case TOP_SKATE:  return y > 1.47f ? L->skin : L->tc;
+    case TOP_CROP:   if (y > 1.445f) return L->skin; if (y > 1.24f) return L->tc; return y < 1.035f ? L->bc : L->skin;
+    default:         if (y > 1.385f) return L->skin; if (y > 1.30f) return L->tc; return y < 1.035f ? L->bc : L->skin;   /* bikini top */
+    }
+}
+static void torso(void) {
+    const Look *L = lk;
+    const float (*T)[5] = L->man ? manT : femT;
+    static const float cuts[20] = {0.86f,0.885f,0.91f,0.95f,0.99f,1.035f,1.07f,1.14f,1.19f,1.24f,1.30f,1.335f,1.36f,1.385f,1.42f,1.445f,1.48f,1.52f,1.555f,1.575f};
+    int cols = lod == 0 ? 26 : (lod == 1 ? 12 : 7), rows = 0;
+    for (int i = 0; i < 20; i++) {
+        if (lod == 2 && (i == 1 || i == 3 || i == 6 || i == 8 || i == 11 || i == 13 || i == 17)) continue;
+        float y = cuts[i] * (L->man ? 1.008f : 1), o[4];
+        profile(T, 13, y, o);
+        for (int j = 0; j < cols; j++) {
+            float a = j * 2 * PI / cols, c = cosf(a), s = sinf(a), x = c * o[0];
+            float z = o[3] + s * (s > 0 ? o[1] : o[2]);
+            if (!L->man && s > 0) {                                    /* soft bust and collarbone */
+                float u = (fabsf(x) - 0.062f) / 0.05f, v = (y - 1.352f) / 0.05f;
+                z += 0.014f * s * expf(-u * u - v * v);
+            }
+            gp[rows][j][0] = x; gp[rows][j][1] = y; gp[rows][j][2] = z;
+        }
+        rows++;
+    }
+    for (int i = 0; i + 1 < rows; i++)
+        for (int j = 0; j < cols; j++) gc[i][j] = cloth((gp[i][0][1] + gp[i + 1][0][1]) * 0.5f, 0, 0);
+    for (int j = 0; j < cols; j++) gc[rows - 1][j] = gc[rows - 2][j];
+    surface(rows, cols, 1, 0);
+    unsigned white = RGB(246,246,250), gold = RGB(222,184,92);
+    if (lod == 2) {
+        if (L->top == TOP_BLAZER) ribbon(0, 1.25f, -0.004f, 0.004f, 1.53f, -0.06f, 0.06f, 0.004f, white);
+        return;
+    }
+    if (L->top == TOP_BLAZER) {
+        ribbon(0, 1.23f, -0.004f, 0.004f, 1.40f, -0.038f, 0.038f, 0.004f, white);
+        ribbon(0, 1.40f, -0.038f, 0.038f, 1.53f, -0.058f, 0.058f, 0.004f, white);
+        if (!L->man) ribbon(0, 1.43f, -0.003f, 0.003f, 1.535f, -0.028f, 0.028f, 0.006f, L->skin);   /* open collar */
+        for (int s = -1; s <= 1; s += 2) {
+            ribbon(0, 1.22f, 0, s * 0.012f, 1.41f, s * 0.036f, s * 0.072f, 0.008f, shade(L->tc, 1.75f));      /* lapels */
+            ribbon(0, 1.41f, s * 0.05f, s * 0.085f, 1.51f, s * 0.056f, s * 0.072f, 0.009f, shade(L->tc, 1.55f));
+            ribbon(0, 1.49f, s * 0.012f, s * 0.05f, 1.545f, s * 0.038f, s * 0.052f, 0.012f, white);          /* shirt collar */
+            ribbon(0, 1.075f, s * 0.05f, s * 0.105f, 1.09f, s * 0.052f, s * 0.108f, 0.006f, shade(L->tc, 1.9f)); /* pockets */
+        }
+        if (L->man) ribbon(0, 1.22f, -0.006f, 0.006f, 1.52f, -0.022f, 0.022f, 0.011f, RGB(160,30,52));
+        for (int q = 0; q < 2; q++) orb(0, 1.19f - q * 0.085f, bodyFront(1.19f - q * 0.085f, 0) + 0.006f, 0.009f, 0.009f, 0.005f, gold);
+    } else if (L->top == TOP_CROP || L->top == TOP_DRESS || L->top == TOP_SKATE) {
+        float top = L->top == TOP_CROP ? 1.445f : (L->top == TOP_DRESS ? 1.455f : 1.47f);
+        for (int s = -1; s <= 1; s += 2) ribbon(0, top - 0.01f, s * 0.062f, s * 0.078f, 1.535f, s * 0.052f, s * 0.063f, 0.005f, L->tc);
+        ribbon(0, top - 0.035f, -0.006f, 0.006f, top + 0.001f, -0.04f, 0.04f, 0.003f, L->skin);   /* neckline */
+    } else if (L->top == TOP_BIKINI) {
+        for (int s = -1; s <= 1; s += 2) {
+            ribbon(0, 1.384f, s * 0.018f, s * 0.11f, 1.425f, s * 0.058f, s * 0.070f, 0.004f, L->tc);       /* triangle tops */
+            ribbon(0, 1.42f, s * 0.059f, s * 0.069f, 1.545f, s * 0.038f, s * 0.046f, 0.006f, L->tc);       /* halter straps */
+        }
+        orb(0, 1.338f, bodyFront(1.338f, 0) + 0.004f, 0.009f, 0.012f, 0.005f, gold);
+    } else if (L->top == TOP_TEE) ribbon(0, 1.50f, -0.01f, 0.01f, 1.56f, -0.045f, 0.045f, 0.004f, L->skin);
+    if (L->top == TOP_CROP || L->top == TOP_BIKINI)
+        orb(0, 1.115f, bodyFront(1.115f, 0) + 0.0005f, 0.006f, 0.009f, 0.003f, shade(L->skin, 0.62f));
+    if (L->bot != BOT_NONE || L->top == TOP_DRESS) {                   /* belt */
+        float y = 1.025f, o[4];
+        if (L->top != TOP_BLAZER || L->man) {
+            profile(T, 13, y, o);
+            unsigned bc = L->top == TOP_DRESS ? RGB(40,22,26) : RGB(52,32,24);
+            for (int j = 0; j < cols; j++) {
+                float a = j * 2 * PI / cols, b = (j + 1) * 2 * PI / cols, p[2][2];
+                for (int e = 0; e < 2; e++) { float t = e ? b : a; p[e][0] = cosf(t) * (o[0] + 0.004f); p[e][1] = sinf(t) * ((sinf(t) > 0 ? o[1] : o[2]) + 0.004f); }
+                float q[4][3] = {{p[0][0], y - 0.016f, p[0][1]}, {p[1][0], y - 0.016f, p[1][1]}, {p[1][0], y + 0.016f, p[1][1]}, {p[0][0], y + 0.016f, p[0][1]}};
+                static const int id[6] = {0,1,2,0,2,3};
+                for (int k = 0; k < 6; k++) add(q[id[k]][0], q[id[k]][1], q[id[k]][2], lite(bc, cosf(a), 0.2f, sinf(a)));
+            }
+            orb(0, y, bodyFront(y, 0) + 0.007f, 0.022f, 0.015f, 0.006f, gold);
+        }
+    }
+    /* skirts */
+    if (L->bot == BOT_PENCIL || L->bot == BOT_SKIRT || L->top == TOP_DRESS || L->top == TOP_SKATE) {
+        float hem = L->bot == BOT_PENCIL ? 0.62f : (L->top == TOP_SKATE ? 0.80f : 0.72f);
+        float flare = L->top == TOP_SKATE ? 0.12f : (L->bot == BOT_PENCIL ? -0.02f : 0.035f);
+        unsigned c = L->top == TOP_DRESS || L->top == TOP_SKATE ? L->tc : L->bc;
+        int n = lod == 0 ? 7 : 4;
+        for (int i = 0; i < n; i++) {
+            float t = (float)i / (n - 1), y = 1.03f + (hem - 1.03f) * t, o[4];
+            profile(femT, 13, fmaxf(0.97f, y), o);
+            float shrink = y < 0.95f && L->bot == BOT_PENCIL ? (0.95f - y) * 0.05f : 0;
+            for (int j = 0; j < cols; j++) {
+                float a = j * 2 * PI / cols, s = sinf(a), fold = L->top == TOP_SKATE || L->bot == BOT_SKIRT ? sinf(a * 9) * 0.011f * t : 0;
+                gp[i][j][0] = cosf(a) * (o[0] + 0.006f + flare * t - shrink + fold);
+                gp[i][j][1] = y;
+                gp[i][j][2] = s * ((s > 0 ? o[1] : o[2]) + 0.008f + flare * t - shrink * 0.5f + fold);
+                gc[i][j] = i == n - 2 && L->top == TOP_SKATE ? white : c;
+            }
+        }
+        surface(n, cols, 1, 0);
+    }
+}
+static void shoe(float x, float zz) {
+    const Look *L = lk;
+    int s = lod == 0 ? 10 : (lod == 1 ? 7 : 4);
+    if (L->shoe == SHOE_HEEL) {
+        float p[3][3] = {{x, 0.085f, zz - 0.02f}, {x, 0.042f, zz + 0.05f}, {x, 0.018f, zz + 0.125f}}, r[3] = {0.036f, 0.038f, 0.02f};
+        unsigned c[3] = {L->sc, L->sc, L->sc};
+        limb(3, p, r, c, s, 0.6f);
+        seg(x, 0.07f, zz - 0.035f, 0.012f, x, 0.005f, zz - 0.045f, 0.006f, L->sc, s > 6 ? 6 : 4);
+    } else if (L->shoe == SHOE_BOOT) {
+        seg(x, 0.20f, zz, 0.048f, x, 0.07f, zz, 0.047f, L->sc, s);
+        float p[2][3] = {{x, 0.05f, zz - 0.03f}, {x, 0.042f, zz + 0.11f}}, r[2] = {0.047f, 0.038f};
+        unsigned c[2] = {L->sc, L->sc};
+        limb(2, p, r, c, s, 0.75f);
+        if (lod < 2) seg(x, 0.015f, zz - 0.04f, 0.02f, x, 0.015f, zz + 0.12f, 0.02f, shade(L->sc, 0.45f), 6);
+    } else {
+        float p[2][3] = {{x, 0.055f, zz - 0.035f}, {x, 0.045f, zz + 0.11f}}, r[2] = {0.047f, 0.04f};
+        unsigned c[2] = {L->sc, L->sc};
+        limb(2, p, r, c, s, 0.72f);
+        if (L->shoe == SHOE_SNEAK) seg(x, 0.016f, zz - 0.04f, 0.028f, x, 0.016f, zz + 0.115f, 0.026f, RGB(238,238,242), lod < 2 ? 6 : 4);
+        else {
+            seg(x, 0.14f, zz - 0.01f, 0.044f, x, 0.07f, zz - 0.01f, 0.043f, L->sc, s);
+            seg(x, 0.004f, zz - 0.09f, 0.006f, x, 0.004f, zz + 0.16f, 0.006f, RGB(200,208,224), 4);
+        }
+    }
+}
+static void legMesh(int side) {
+    const Look *L = lk;
+    float hx = side * (L->man ? 0.09f : 0.082f), w = L->man ? 1.12f : 1;
+    int s = lod == 0 ? 16 : (lod == 1 ? 9 : 5);
+    float p[9][3] = {{hx, 0.99f, 0}, {hx * 1.02f, 0.90f, 0}, {hx * 0.98f, 0.76f, 0.002f}, {hx * 0.94f, 0.60f, 0.004f}, {hx * 0.93f, 0.52f, 0.008f},
+                     {hx * 0.93f, 0.45f, 0}, {hx * 0.94f, 0.34f, -0.008f}, {hx * 0.93f, 0.20f, -0.004f}, {hx * 0.92f, 0.08f, -0.006f}};
+    float r[9] = {0.072f, 0.084f, 0.069f, 0.052f, 0.049f, 0.049f, 0.054f, 0.038f, 0.028f};
+    unsigned c[9];
+    for (int i = 0; i < 9; i++) {
+        r[i] *= w;
+        c[i] = L->skin;
+        if (L->bot == BOT_TROUSER) { c[i] = L->bc; r[i] += i > 5 ? 0.011f : 0.005f; }
+        if (L->bot == BOT_SHORTS && i < (L->man ? 4 : 2)) { c[i] = L->bc; r[i] += 0.006f; }
+        if (L->bot == BOT_PENCIL) c[i] = blend2(L->skin, RGB(40,26,30), 0.28f);          /* sheer tights */
+        if (L->top == TOP_SKATE) c[i] = blend2(L->skin, RGB(150,100,90), 0.16f);
+    }
+    if (L->bot == BOT_PENCIL || L->bot == BOT_SKIRT || L->top == TOP_DRESS || L->top == TOP_SKATE)
+        for (int i = 0; i < 3; i++) r[i] *= 0.82f;                       /* thighs sit inside the skirt */
+    limb(9, p, r, c, s, 1);
+    shoe(hx * 0.92f, -0.006f);
+}
+static void armMesh(int side) {
+    const Look *L = lk;
+    float sx = side * (L->man ? 0.235f : 0.178f), w = L->man ? 1.25f : 1;
+    int s = lod == 0 ? 12 : (lod == 1 ? 7 : 4);
+    float p[7][3] = {{sx - side * 0.022f, 1.49f, -0.004f}, {sx + side * 0.008f, 1.44f, -0.006f}, {sx + side * 0.024f, 1.32f, -0.008f},
+                     {sx + side * 0.034f, 1.185f, -0.012f}, {sx + side * 0.04f, 1.09f, 0}, {sx + side * 0.044f, 0.98f, 0.012f}, {sx + side * 0.046f, 0.90f, 0.018f}};
+    float r[7] = {0.034f, 0.043f, 0.035f, 0.028f, 0.030f, 0.023f, 0.019f};
+    unsigned c[7];
+    for (int i = 0; i < 7; i++) {
+        r[i] *= w;
+        c[i] = L->skin;
+        if (L->top == TOP_BLAZER) { c[i] = L->tc; r[i] += 0.007f; }
+        if (L->top == TOP_TEE && i < 3) { c[i] = L->tc; r[i] += 0.005f; }
+        if (L->top == TOP_SKATE) c[i] = blend2(L->tc, L->skin, i < 1 ? 0.1f : 0.35f);
+    }
+    limb(7, p, r, c, s, 1);
+    if (lod < 2) orb(sx - side * 0.004f, 1.452f, -0.006f, 0.043f * w, 0.046f, 0.046f * w, c[1]);
+    float wx = sx + side * 0.047f;
+    if (L->top == TOP_BLAZER && lod < 2) seg(wx - side * 0.001f, 0.912f, 0.018f, 0.025f * w, wx, 0.898f, 0.019f, 0.024f * w, RGB(246,246,250), s);
+    orb(wx + side * 0.002f, 0.855f, 0.023f, 0.017f * w, 0.042f, 0.027f * w, L->skin);                /* palm */
+    if (lod == 0) {
+        for (int f = 0; f < 4; f++) {
+            float z = 0.043f - f * 0.014f, len = f == 1 || f == 2 ? 0.066f : 0.054f;
+            float q[3][3] = {{wx + side * 0.002f, 0.83f, z}, {wx + side * 0.001f, 0.83f - len * 0.55f, z + 0.003f}, {wx - side * 0.006f, 0.83f - len, z + 0.003f}};
+            float fr[3] = {0.0078f * w, 0.0068f * w, 0.0056f * w};
+            unsigned fc[3] = {L->skin, L->skin, L->man || L->top == TOP_TEE ? L->skin : L->lip};     /* painted nails */
+            limb(3, q, fr, fc, 6, 1);
+        }
+        seg(wx - side * 0.004f, 0.878f, 0.04f, 0.011f * w, wx - side * 0.012f, 0.828f, 0.066f, 0.007f * w, L->skin, 6);   /* thumb */
+    }
+    if (lod == 0 && !L->man && L->top != TOP_BLAZER) seg(wx - side * 0.002f, 0.908f, 0.018f, 0.0225f, wx - side * 0.001f, 0.90f, 0.019f, 0.022f, RGB(230,190,90), 12);
+}
+static void hair(void) {
+    const Look *L = lk;
+    int cols = lod == 0 ? 34 : (lod == 1 ? 17 : 9), rows = lod == 0 ? 14 : (lod == 1 ? 7 : 4);
+    float wide = L->man ? 1.07f : 1.035f;
+    /* cap with a shaped hairline */
+    for (int j = 0; j < cols; j++) {
+        float a = -PI + 2 * PI * j / (cols - 1), q = fabsf(a);                  /* 0 = straight ahead */
+        float line = q < 0.75f ? 1.838f + 0.012f * sinf(a * 2.6f) : (q < 1.35f ? 1.838f - (q - 0.75f) / 0.6f * (L->man ? 0.075f : 0.125f) : (L->man ? 1.71f : 1.68f));
+        if (L->man && q >= 1.35f && q < 1.9f) line = 1.76f;
+        for (int i = 0; i < rows; i++) {
+            float t = (float)i / (rows - 1), y = line + (1.897f - line) * t, o[4];
+            profile(headT, 11, fminf(1.889f, y), o);
+            float puff = (L->man ? 0.008f : 0.018f) * (i == 0 ? 0.35f : 1) * (1 - fmaxf(0, t - 0.8f) * 2);
+            float sa = sinf(a), ca = cosf(a);
+            gp[i][j][0] = sa * (o[0] * wide + puff); gp[i][j][1] = y + (t > 0.7f ? puff * 0.5f : 0);
+            gp[i][j][2] = o[3] + ca * ((ca > 0 ? o[1] : o[2]) + puff);
+            float sheen = expf(-(y - 1.858f) * (y - 1.858f) / 0.00022f);
+            gc[i][j] = blend2(shade(L->hc, 0.9f + 0.1f * sinf(a * 17 + i * 0.4f)), RGB(255,244,214), sheen * 0.26f);
+        }
+    }
+    surface(rows, cols, 0, 1);
+    if (L->man) return;
+    int style = L->hair;
+    /* the fall of hair at the sides and back */
+    float low = style == HAIR_LONG ? 1.30f : (style == HAIR_WAVY ? 1.36f : (style == HAIR_BOB ? 1.625f : 1.66f));
+    {
+        int n = lod == 0 ? 14 : (lod == 1 ? 7 : 4);
+        for (int i = 0; i < n; i++) {
+            float t = (float)i / (n - 1), y = 1.80f + (low - 1.80f) * t;
+            for (int j = 0; j < cols; j++) {
+                float a = 1.38f + (2 * PI - 2.76f) * j / (cols - 1);
+                float wave = style == HAIR_WAVY ? sinf(y * 55 + a * 5) * 0.014f * t : sinf(a * 13) * 0.003f;
+                float spread = style == HAIR_BOB ? sinf(t * PI * 0.85f) * 0.022f : t * (style == HAIR_PONY ? 0 : 0.035f);
+                float tip = i == n - 1 ? 0.02f * (j & 1) : 0;
+                float rad = 0.108f + spread + wave;
+                gp[i][j][0] = sinf(a) * rad * (1 + (y < 1.56f ? 0.35f : 0));
+                gp[i][j][1] = y + tip;
+                gp[i][j][2] = cosf(a) * (rad + (y < 1.56f ? 0.035f : 0.008f));
+                float sheen = expf(-(y - 1.73f) * (y - 1.73f) / 0.0012f) * 0.18f;
+                gc[i][j] = blend2(shade(L->hc, 0.82f + 0.14f * sinf(a * 17 + y * 9) + 0.04f * (1 - t)), RGB(255,240,205), sheen);
+            }
+        }
+        surface(n, cols, 0, 1);
+    }
+    int s = lod == 0 ? 8 : (lod == 1 ? 5 : 3);
+    if (style == HAIR_PONY) {
+        float p[6][3] = {{0, 1.85f, -0.11f}, {0, 1.875f, -0.17f}, {0.01f, 1.80f, -0.215f}, {0.015f, 1.68f, -0.205f}, {0.01f, 1.55f, -0.18f}, {0, 1.45f, -0.165f}};
+        float r[6] = {0.04f, 0.054f, 0.058f, 0.048f, 0.032f, 0.006f};
+        unsigned c[6] = {L->hc, L->hc, shade(L->hc, 1.08f), L->hc, shade(L->hc, 0.9f), L->hc};
+        lock(6, p, r, c, s + 4, 0.8f);
+        seg(0, 1.845f, -0.105f, 0.045f, 0, 1.862f, -0.135f, 0.043f, L->tc, s + 2);
+    }
+    if (lod == 2) return;
+    for (int e = -1; e <= 1; e += 2) {
+        /* swept fringe from a side parting */
+        float p[5][3] = {{0.025f, 1.885f, 0.045f}, {0.025f + e * 0.038f, 1.872f, 0.088f}, {e * 0.082f, 1.836f, 0.078f}, {e * 0.101f, 1.775f, 0.042f}, {e * 0.108f, 1.70f, 0.03f}};
+        float r[5] = {0.008f, 0.018f, 0.017f, 0.012f, 0.003f};
+        unsigned c[5] = {shade(L->hc, 0.96f), shade(L->hc, 1.04f), L->hc, shade(L->hc, 0.95f), L->hc};
+        lock(style == HAIR_PONY ? 4 : 5, p, r, c, s + 2, 0.45f);
+        if (style == HAIR_LONG || style == HAIR_WAVY) {                      /* locks over the shoulders */
+            float w = style == HAIR_WAVY ? 0.016f : 0;
+            float q[6][3] = {{e * 0.103f, 1.74f, 0.015f}, {e * (0.11f - w), 1.66f, 0.03f}, {e * (0.108f + w), 1.585f, 0.05f},
+                             {e * (0.112f - w), 1.52f, 0.084f}, {e * (0.104f + w), 1.44f, 0.116f}, {e * 0.095f, 1.37f, 0.135f}};
+            float qr[6] = {0.016f, 0.021f, 0.022f, 0.019f, 0.013f, 0.002f};
+            unsigned qc[6] = {L->hc, shade(L->hc, 1.02f), shade(L->hc, 0.96f), shade(L->hc, 1.03f), L->hc, L->hc};
+            lock(6, q, qr, qc, s + 2, 0.45f);
+        }
+    }
+}
+static void head(void) {
+    const Look *L = lk;
+    int cols = lod == 0 ? 30 : (lod == 1 ? 14 : 7), rows = lod == 0 ? 20 : (lod == 1 ? 10 : 6);
+    float wide = L->man ? 1.07f : 1.035f;
+    float nr = L->man ? 0.054f : 0.037f;
+    seg(0, 1.52f, -0.008f, nr * 1.08f, 0, 1.66f, -0.004f, nr, shade(L->skin, 0.9f), lod == 0 ? 16 : 7);
+    for (int i = 0; i < rows; i++) {
+        float y = 1.618f + 0.272f * i / (rows - 1), o[4];
+        profile(headT, 11, y, o);
+        for (int j = 0; j < cols; j++) {
+            float a = j * 2 * PI / cols, c = cosf(a), s = sinf(a), x = c * o[0] * wide;
+            gp[i][j][0] = x; gp[i][j][1] = y; gp[i][j][2] = o[3] + s * (s > 0 ? o[1] : o[2]);
+            unsigned col = L->skin;
+            if (s > 0) {
+                float u = (fabsf(x) - 0.055f) / 0.026f, v = (y - 1.718f) / 0.020f;
+                if (!L->man) col = blend2(col, RGB(236,110,110), 0.24f * expf(-u * u - v * v));          /* blush */
+                if (L->man && y < 1.70f) col = blend2(col, L->hc, 0.20f);                              /* stubble */
+                float e1 = (fabsf(x) - 0.036f) / 0.024f, e2 = (y - 1.758f) / 0.017f;
+                col = blend2(col, RGB(110,62,58), (L->man ? 0.16f : 0.20f) * expf(-e1 * e1 - e2 * e2));  /* eye sockets */
+            }
+            gc[i][j] = col;
+        }
+    }
+    surface(rows, cols, 1, 1);
+    if (lod == 2) {
+        for (int e = -1; e <= 1; e += 2) oval(e * 0.035f, 1.757f, 0.017f, L->shades ? 0.015f : 0.008f, 0.004f, RGB(20,16,20), 0);
+        oval(0, 1.690f, 0.022f, 0.008f, 0.004f, L->lip, 0);
+        return;
+    }
+    if (lod == 0 && !L->man) for (int e = -1; e <= 1; e += 2) orb(e * 0.094f, 1.745f, -0.004f, 0.012f, 0.022f, 0.015f, L->skin);
+    if (L->man) for (int e = -1; e <= 1; e += 2) orb(e * 0.101f, 1.75f, -0.004f, 0.014f, 0.026f, 0.017f, L->skin);
+    /* nose */
+    {
+        float p[3][3] = {{0, 1.766f, faceFront(1.766f, 0) - 0.006f}, {0, 1.737f, faceFront(1.737f, 0) + 0.004f}, {0, 1.718f, faceFront(1.718f, 0) + 0.011f}};
+        float r[3] = {0.005f, L->man ? 0.009f : 0.0068f, L->man ? 0.014f : 0.0098f};
+        unsigned c[3] = {L->skin, L->skin, blend2(L->skin, RGB(235,120,110), 0.08f)};
+        limb(3, p, r, c, lod == 0 ? 10 : 5, 0.85f);
+        for (int e = -1; e <= 1; e += 2) oval(e * 0.0062f, 1.7085f, 0.0032f, 0.0019f, 0.008f, shade(L->skin, 0.55f), 0);
+    }
+    /* lips */
+    float lw = L->man ? 0.027f : 0.025f, lf = L->man ? 0.6f : 1;
+    for (int e = -1; e <= 1; e += 2) {
+        ribbon(1, 1.688f, 0, e * lw, 1.6945f, 0, e * lw * 0.58f, 0.0035f, L->lip);
+        ribbon(1, 1.6945f, e * 0.002f, e * lw * 0.58f, 1.688f + 0.0098f * lf, e * 0.0075f, e * 0.0105f, 0.0036f, L->lip);   /* cupid's bow */
+    }
+    oval(0, 1.6815f, lw * 0.74f, 0.0066f * lf, 0.0036f, blend2(L->lip, RGB(255,190,190), 0.2f), 0);
+    if (!L->man) oval(-0.005f, 1.6808f, 0.0045f, 0.0017f, 0.0052f, RGB(255,214,214), 0);
+    ribbon(1, 1.6868f, -lw, lw, 1.6884f, -lw, lw, 0.0052f, shade(L->lip, 0.52f));
+    for (int e = -1; e <= 1; e += 2) {
+        float ex = e * 0.036f, ey = 1.757f;
+        ribbon(1, ey + 0.0205f, e * 0.013f, e * 0.015f, ey + (L->man ? 0.026f : 0.030f), e * 0.040f, e * 0.043f, 0.003f, shade(L->hc, 0.62f));
+        ribbon(1, ey + (L->man ? 0.0195f : 0.026f), e * 0.013f, e * 0.040f, ey + (L->man ? 0.028f : 0.031f), e * 0.015f, e * 0.043f, 0.003f, shade(L->hc, 0.66f));
+        ribbon(1, ey + 0.0300f, e * 0.040f, e * 0.043f, ey + 0.0225f, e * 0.058f, e * 0.059f, 0.003f, shade(L->hc, 0.62f));
+        if (!L->shades) {
+            oval(ex, ey, 0.0188f, 0.0108f, 0.0030f, RGB(243,240,240), 0);
+            oval(ex - e * 0.0008f, ey - 0.0004f, 0.0098f, 0.0103f, 0.0040f, L->iris, 0);
+            oval(ex - e * 0.0008f, ey - 0.0004f, 0.0050f, 0.0054f, 0.0049f, RGB(12,8,12), 0);
+            oval(ex + 0.0030f, ey + 0.0032f, 0.0024f, 0.0024f, 0.0058f, RGB(255,255,255), 0);
+            ribbon(1, ey + 0.0066f, e * 0.0170f, e * 0.0171f, ey + 0.0122f, e * 0.031f, e * 0.033f, 0.0052f, RGB(30,18,20));
+            ribbon(1, ey + 0.0100f, e * 0.031f, e * 0.043f, ey + 0.0138f, e * 0.031f, e * 0.043f, 0.0052f, RGB(30,18,20));
+            ribbon(1, ey + 0.0138f, e * 0.041f, e * 0.043f, ey + 0.0062f, e * 0.055f, e * 0.056f, 0.0052f, RGB(30,18,20));
+            if (!L->man) ribbon(1, ey + 0.0070f, e * 0.052f, e * 0.055f, ey + 0.0122f, e * 0.062f, e * 0.063f, 0.004f, RGB(30,18,20));  /* lash flick */
+        } else {
+            oval(e * 0.038f, ey - 0.001f, 0.029f, 0.0165f, 0.013f, RGB(14,14,20), 0);
+            ribbon(1, ey - 0.004f, e * 0.052f, e * 0.066f, ey + 0.0185f, e * 0.069f, e * 0.075f, 0.0135f, RGB(14,14,20));   /* upswept corner */
+            ribbon(1, ey + 0.012f, e * 0.016f, e * 0.060f, ey + 0.0175f, e * 0.014f, e * 0.070f, 0.014f, RGB(14,14,20));
+            oval(e * 0.039f - 0.010f, ey + 0.006f, 0.0095f, 0.0038f, 0.0148f, RGB(150,175,230), 0);
+            oval(e * 0.039f - 0.002f, ey + 0.0005f, 0.0032f, 0.0026f, 0.0148f, RGB(105,115,160), 0);
+            seg(e * 0.066f, ey + 0.008f, faceFront(ey, e * 0.066f) + 0.012f, 0.0028f, e * 0.099f, ey + 0.008f, 0.0f, 0.0028f, RGB(18,16,22), 4);
+        }
+    }
+    if (L->shades) ribbon(1, 1.763f, -0.012f, 0.012f, 1.768f, -0.012f, 0.012f, 0.016f, RGB(18,16,22));
+    if (!L->man && lod == 0) {                                              /* earrings */
+        for (int e = -1; e <= 1; e += 2) orb(e * 0.097f, 1.716f, 0.008f, 0.0075f, 0.011f, 0.0075f, RGB(245,205,96));
+    }
+    if (L->top == TOP_BLAZER && !L->man && lod == 0) seg(-0.03f, 1.575f, 0.04f, 0.0028f, 0, 1.535f, bodyFront(1.535f, 0) + 0.008f, 0.0028f, RGB(235,192,90), 5),
+        seg(0.03f, 1.575f, 0.04f, 0.0028f, 0, 1.535f, bodyFront(1.535f, 0) + 0.008f, 0.0028f, RGB(235,192,90), 5);
+}
+static void buildPeople(void) {
+    buf = sbuf; cap = 900000; nv = 0; model(0, 0, 0); tall = 1;
+    for (int v = 0; v < LOOKS; v++)
+        for (lod = 0; lod < 3; lod++)
+            for (int p = 0; p < PARTS; p++) {
+                lk = &looks[v];
+                mesh[v][lod][p].first = nv;
+                if (p == P_BODY) { torso(); head(); hair(); }
+                else if (p == P_LEGL || p == P_LEGR) legMesh(p == P_LEGL ? -1 : 1);
+                else armMesh(p == P_ARML ? -1 : 1);
+                mesh[v][lod][p].count = nv - mesh[v][lod][p].first;
+            }
+    lod = 0;
+    glGenBuffers(1, &cvbo);
+    glBindBuffer(GL_ARRAY_BUFFER, cvbo);
+    glBufferData(GL_ARRAY_BUFFER, nv * sizeof(Vert), sbuf, GL_STATIC_DRAW);
+    glBindBuffer(GL_ARRAY_BUFFER, 0);
+}
+
+/* people to draw this frame */
+typedef struct { float x, y, z, yaw, legs, armL, armR, spread, scale, fall; int look, lod, flash; } Actor;
+static Actor actor[260];
+static int actorN, closeN, midN;
+static float quality = 1;              /* drops if the frame rate does, so big crowds stay playable */
+static void actorClear(void) { actorN = closeN = midN = 0; }
+static Actor *addActor(int look, float x, float y, float z, float yaw, float d2) {
+    static Actor spare;
+    Actor *a = actorN < 260 ? &actor[actorN++] : &spare;
+    memset(a, 0, sizeof(*a));
+    a->look = look; a->x = x; a->y = y; a->z = z; a->yaw = yaw; a->scale = 1;
+    a->lod = d2 < 70 * quality && closeN < 1 + (int)(5 * quality) ? 0 : (d2 < 380 * quality && midN < 4 + (int)(12 * quality) ? 1 : 2);
+    if (a->lod == 0) closeN++;
+    if (a->lod == 1) midN++;
+    return a;
+}
+static void limbDraw(const Actor *a, int part, float pivotX, float pivotY, float swing, float roll) {
+    glPushMatrix();
+    glTranslatef(pivotX, pivotY, 0);
+    if (roll != 0) glRotatef(roll, 0, 0, 1);
+    glRotatef(-swing, 1, 0, 0);
+    glTranslatef(-pivotX, -pivotY, 0);
+    draw(0, mesh[a->look][a->lod][part].first, mesh[a->look][a->lod][part].count);
+    glPopMatrix();
+}
+static void drawActors(void) {
+    glBindBuffer(GL_ARRAY_BUFFER, cvbo);
+    for (int i = 0; i < actorN; i++) {
+        const Actor *a = &actor[i];
+        const Look *L = &looks[a->look];
+        float sx = L->man ? 0.235f : 0.178f, hx = L->man ? 0.09f : 0.082f;
+        if (a->flash) { glDisableClientState(GL_COLOR_ARRAY); glColor4f(1, 1, 1, 1); }
+        glPushMatrix();
+        glTranslatef(a->x, a->y, a->z);
+        glRotatef(a->yaw * 180 / PI, 0, 1, 0);
+        if (a->fall != 0) glRotatef(-a->fall, 1, 0, 0);
+        glScalef(a->scale, a->scale, a->scale);
+        draw(0, mesh[a->look][a->lod][P_BODY].first, mesh[a->look][a->lod][P_BODY].count);
+        float legs = L->bot == BOT_PENCIL ? a->legs * 0.55f : a->legs;
+        limbDraw(a, P_LEGL, -hx, 0.95f, legs, 0);
+        limbDraw(a, P_LEGR, hx, 0.95f, -legs, 0);
+        limbDraw(a, P_ARML, -sx, 1.46f, a->armL, -a->spread);
+        limbDraw(a, P_ARMR, sx, 1.46f, a->armR, a->spread);
+        glPopMatrix();
+        if (a->flash) glEnableClientState(GL_COLOR_ARRAY);
+    }
+    glBindBuffer(GL_ARRAY_BUFFER, 0);
+}
+/* soft round shadow under a standing person */
+static void footShadow(Vert *dst, int *n, int max, float x, float y, float z, float r) {
+    if (*n + 36 > max) return;
+    for (int i = 0; i < 12; i++) {
+        float a = i * PI / 6, b = a + PI / 6;
+        Vert c = {x, y + 0.025f, z, RGBA(15,0,25,150)}, p = {x + cosf(a) * r, y + 0.025f, z + sinf(a) * r, RGBA(15,0,25,0)},
+             q = {x + cosf(b) * r, y + 0.025f, z + sinf(b) * r, RGBA(15,0,25,0)};
+        dst[(*n)++] = c; dst[(*n)++] = p; dst[(*n)++] = q;
+    }
+}
+static float camX, camZ_;
 static void skaterPlace(float t) {
     for (int i = 0; i < 12; i++) {
         float dir = i & 1 ? 1 : -1, w = (0.16f + i % 4 * 0.025f) * dir, a = t * w + i * 0.83f;
@@ -1826,32 +2800,21 @@ static void skaterPlace(float t) {
     }
 }
 static void drawSkaters(float t, float px, float pz) {
-    static const unsigned dress[6] = {RGB(235,60,130), RGB(60,160,235), RGB(150,90,220), RGB(40,190,160), RGB(240,240,250), RGB(220,50,60)};
-    static const unsigned hair[4] = {RGB(90,55,35), RGB(30,25,30), RGB(225,185,100), RGB(160,70,40)};
-    static const unsigned skin[3] = {RGB(248,206,176), RGB(196,140,104), RGB(120,82,60)};
+    static const int fans[10] = {3, 9, 4, 1, 7, 10, 6, 8, 5, 0};
+    for (int i = 0; i < 28; i++) {                                     /* people watching from behind the boards */
+        int side = i % 4;
+        float u = 47 + (i / 4) * 8.2f + side * 1.3f, x = side < 2 ? u : (side == 2 ? 41.6f : 102.4f), z = side < 2 ? (side ? 102.4f : 41.6f) : u;
+        float dx = x - px, dz = z - pz, b = t * 2 + i;
+        Actor *a = addActor(fans[i % 10], x, 0.25f, z, atan2f(72 - x, 72 - z), fmaxf(90, dx * dx + dz * dz));
+        a->armL = i % 3 == 0 ? 150 + sinf(b * 3) * 15 : 25; a->armR = i % 5 == 0 ? 140 + sinf(b * 3) * 20 : 25; a->spread = 8;
+    }
     for (int i = 0; i < 12; i++) {
-        float dx = skater[i].x - px, dz = skater[i].z - pz, d2 = dx * dx + dz * dz;
-        sides = d2 < 100 ? 10 : (d2 < 600 ? 6 : 4);
-        unsigned d = dress[i % 6], s = skin[i % 3], h = hair[i % 4], tights = shade(s, 0.82f);
-        float glide = sinf(t * 2.6f + i), sp = skater[i].spin, arms = 0.5f + 0.35f * sp;
-        model(skater[i].x, skater[i].z, skater[i].yaw);
-        for (int e = -1; e <= 1; e += 2) {
-            float lift = e > 0 ? fmaxf(0, glide) * 0.3f * (1 - sp) : 0, back = e > 0 ? -lift * 1.6f : 0;
-            box(e * 0.11f, 0.05f + lift, back + 0.02f, 0.012f, 0.03f, 0.17f, RGB(210,215,230));                  /* blade */
-            box(e * 0.11f, 0.16f + lift, back, 0.065f, 0.085f, 0.11f, RGB(250,250,252));                          /* boot */
-            tube(e * 0.11f, 0.22f + lift, back, 0.055f, e * 0.1f, 0.95f, 0, 0.09f, 1, tights);
-        }
-        tube(0, 1.1f, 0, 0.17f, 0, 0.78f, 0, 0.34f + sp * 0.14f, 0.85f, d);                                    /* skirt */
-        tube(0, 1.05f, 0, 0.16f, 0, 1.55f, 0, 0.19f, 0.7f, d);
-        tube(0, 1.55f, 0, 0.07f, 0, 1.64f, 0, 0.065f, 1, s);
-        ball(0, 1.78f, 0, 0.155f, s);
-        ball(0, 1.83f, -0.045f, 0.165f, h); ball(0, 1.82f, -0.2f, 0.08f, h);
-        for (int e = -1; e <= 1; e += 2) {
-            float y = 1.45f + (sp > 0.3f ? sp * 0.55f : e * glide * 0.1f);
-            tube(e * 0.19f, 1.47f, 0, 0.06f, e * (0.19f + arms * (1 - sp * 0.7f)), y, 0.05f, 0.045f, 1, d);
-            ball(e * (0.21f + arms * (1 - sp * 0.7f)), y, 0.05f, 0.05f, s);
-            box(e * 0.055f, 1.8f, 0.148f, 0.018f, 0.014f, 0.006f, RGB(30,30,40));
-        }
+        float dx = skater[i].x - px, dz = skater[i].z - pz, glide = sinf(t * 2.6f + i), sp = skater[i].spin;
+        Actor *a = addActor(11 + i % 3, skater[i].x, 0.01f + sp * 0.03f, skater[i].z, skater[i].yaw, dx * dx + dz * dz);
+        a->legs = glide * 17 * (1 - sp);
+        a->armL = sp > 0.3f ? 40 + 120 * sp : 18 + glide * 16;
+        a->armR = sp > 0.3f ? 40 + 120 * sp : 18 - glide * 16;
+        a->spread = sp > 0.3f ? 16 : 52;
     }
 }
 static void playAsZombie(void) {
@@ -1873,13 +2836,9 @@ static void playAsZombie(void) {
 /* ---------- Festival ---------- */
 static const int festBpm[4] = {150, 136, 140, 124};
 static volatile int fbeatSong;
-static void person(float x, float y, float z, unsigned top, unsigned skin, int up) {
-    box(x, 0.45f + y, z, 0.2f, 0.45f, 0.13f, RGB(35,35,55)); box(x, 1.2f + y, z, 0.3f, 0.32f, 0.17f, top); box(x, 1.71f + y, z, 0.17f, 0.18f, 0.17f, skin);
-    if (up) box(x + 0.36f, 1.75f + y, z, 0.07f, 0.4f, 0.07f, skin);
-}
+static float viewX, viewZ = 1;           /* which way the camera looks */
 static void festDraw(float t, int song, float px, float pz) {
     static const unsigned top[6] = {RGB(255,60,140), RGB(40,210,255), RGB(250,220,50), RGB(130,255,120), RGB(240,240,240), RGB(170,90,255)};
-    static const unsigned skin[3] = {RGB(235,185,150), RGB(190,135,100), RGB(120,82,60)};
     float beat = t * festBpm[song] / 60.0f, ph = beat - floorf(beat), kick = expf(-ph * 5);
     int ib = (int)beat;
     model(0, 0, 0);
@@ -1887,8 +2846,27 @@ static void festDraw(float t, int song, float px, float pz) {
         float x = 50 + (i % 20) * 2.3f + (i * 37 % 17) * 0.07f, z = 68 + (i / 20) * 2.8f + (i * 53 % 11) * 0.1f;
         float dx = x - px, dz = z - pz;
         if (fabsf(x - 72) < 2.5f || dx * dx + dz * dz < 1.6f || dx * dx + dz * dz > 2000) continue;
-        float y = fabsf(sinf((beat + (i % 5) * 0.06f) * PI)) * 0.28f;
-        person(x, y, z, top[i % 6], skin[i % 3], (i + ib / 8) % 3 == 0);
+        float d2 = dx * dx + dz * dz;
+        if (i % 2 || d2 > 1300) continue;                              /* every other spot, near enough to see */
+        if (dx * viewX + dz * viewZ < -3) continue;                    /* behind the camera */
+        static const int who[12] = {3, 4, 0, 6, 5, 1, 3, 9, 4, 2, 7, 10};
+        float b = (beat + (i % 5) * 0.06f) * PI, y = fabsf(sinf(b)) * 0.2f;
+        Actor *a = addActor(who[(i / 2 + i / 40) % 12], x, y, z, sinf(beat * 0.5f + i) * 0.3f, d2);     /* facing the stage */
+        a->legs = sinf(b) * 8;
+        if ((i + ib / 8) % 3 == 0) { a->armL = 155 + sinf(b * 2) * 12; a->armR = 155 - sinf(b * 2) * 12; a->spread = 20; }
+        else if (i % 5 == 1) { a->armR = 140 + sinf(b * 2) * 25; a->armL = 20; a->spread = 10; }
+        else { a->armL = 30 + sinf(b) * 30; a->armR = 30 - sinf(b) * 30; a->spread = 14; }
+    }
+    {   /* friends hanging out by the entrance and the stalls */
+        static const float g[18][4] = {{66,53,3,0}, {67.4f,53.8f,0,0.5f}, {65.4f,54.4f,4,-0.7f}, {78,54,1,0.2f}, {79.3f,53.2f,6,-0.4f}, {77,52.4f,2,0.9f},
+            {42,47,5,1.4f}, {43,48.6f,3,1.9f}, {101,47,0,-1.4f}, {100,48.8f,7,-1.9f}, {42,63,4,1.2f}, {101,63,1,-1.2f}, {68,62,6,0.1f}, {75,63,5,-0.2f},
+            {70,59,9,0.4f}, {60,66,3,0}, {84,66,4,0}, {72,70,5,0}};
+        for (int i = 0; i < 18; i++) {
+            float dx = g[i][0] - px, dz = g[i][1] - pz, b = beat * PI + i;
+            Actor *a = addActor((int)g[i][2], g[i][0], fabsf(sinf(beat * PI)) * 0.05f, g[i][1], PI + g[i][3] + sinf(beat + i) * 0.25f, dx * dx + dz * dz);
+            a->legs = sinf(b) * 7; a->spread = 8 + (i % 3) * 5;
+            a->armL = i % 4 == 0 ? 150 + sinf(b) * 15 : 16 + sinf(b) * 18; a->armR = i % 3 == 0 ? 120 + sinf(b) * 30 : 16 - sinf(b) * 18;
+        }
     }
     for (int i = 0; i < 24; i++) {                                    /* LED wall: a bouncing spectrum */
         float h = 0.5f + 4.5f * fabsf(sinf(beat * 0.7f + i * 0.9f) * cosf(i * 0.37f + t * 2.1f)) * (0.4f + kick * 0.6f);
@@ -1899,7 +2877,9 @@ static void festDraw(float t, int song, float px, float pz) {
         box(x, y, 97.85f - kick * 0.1f, r, r * 0.8f, 0.06f, RGB(60,62,75));
         box(x, y, 97.75f - kick * 0.14f, r * 0.45f, r * 0.4f, 0.06f, RGB(20,20,26));
     }
-    person(72 + sinf(beat * PI * 0.5f) * 0.3f, 1.4f + kick * 0.1f, 103.2f, RGB(30,30,38), skin[0], ib & 1);   /* the DJ */
+    {   float d2 = (72 - px) * (72 - px) + (103.2f - pz) * (103.2f - pz);                     /* the DJ */
+        Actor *a = addActor(5, 72 + sinf(beat * PI * 0.5f) * 0.3f, 1.4f + kick * 0.1f, 103.2f, PI, fminf(d2, 300));
+        a->armL = 62 + kick * 14; a->armR = ib & 1 ? 165 : 70; a->spread = 8; }
     box(72, 2.2f, 102.4f, 2.0f, 0.55f, 0.35f, RGB(30,26,46)); box(72, 2.35f, 102.02f, 1.8f, 0.12f, 0.02f, top[ib % 6]);
     for (int k = 0; k < 10; k++) {                                     /* lasers */
         float x = 54 + k * 4, a = sinf(beat * 0.45f + k * 0.7f) * 18;
@@ -1943,6 +2923,17 @@ static void musicFest(void) {
     for (int k = 0; k < 9; k++) glowPool(56 + k * 4, 64 + (k % 3) * 12, 5, RGBA(120 + k % 3 * 60,60,220,50));
     model(0, 0, 0); tube(110, 0, 90, 0.5f, 110, 14, 96, 0.3f, 1, RGB(200,205,220)); tube(110, 0, 102, 0.5f, 110, 14, 96, 0.3f, 1, RGB(200,205,220));
     solid(110, 89, 111, 91, 3); solid(110, 101, 111, 103, 3);
+    /* light strings over the field, barriers, food trucks and toilets */
+    for (int k = 0; k < 6; k++) { float z = 46 + k * 9; for (int s_ = 0; s_ < 2; s_++) { float x = s_ ? 100 : 44; model(0, 0, 0); tube(x, 0, z, 0.09f, x, 5.2f, z, 0.07f, 1, RGB(220,224,232)); } bulbs(44, 5.2f, z, 72, 6.0f, z + 4.5f); bulbs(72, 6.0f, z + 4.5f, 100, 5.2f, z); }
+    for (int k = 0; k < 24; k++) { float x = 54 + k * 1.5f; if (fabsf(x - 72) < 2) continue; fence(x, 97, x + 1.3f, 97, RGB(196,200,212)); }
+    for (int k = 0; k < 2; k++) { int x = k ? 100 : 36, z = 80; wallB(x, z, x + 8, z + 3, 2.6f, k ? RGB(240,110,160) : RGB(70,190,200)); deco(x + 1, z - 0.04f, x + 5.5f, z, 1.2f, 2.2f, RGB(40,30,50)); deco(x + 1, z - 0.7f, x + 5.5f, z, 2.3f, 2.4f, RGB(250,245,235));
+        for (int j = 0; j < 2; j++) { model(0, 0, 0); tube(x + 1.4f + j * 5, 0.45f, z - 0.06f, 0.45f, x + 1.4f + j * 5, 0.45f, z + 0.1f, 0.45f, 1, RGB(26,24,30)); }
+        sign3d(x + 4, 3.0f, z - 0.1f, 0, 0.2f, k ? "ICES" : "TACOS", RGB(255,240,180)); }
+    for (int k = 0; k < 5; k++) { int x = 34 + k * 2, z = 106; wallB(x, z, x + 1.6f, z + 1.6f, 2.4f, k & 1 ? RGB(60,130,220) : RGB(80,180,120)); deco(x + 0.3f, z - 0.03f, x + 1.3f, z, 0.1f, 2.0f, RGB(230,235,240)); }
+    for (int k = 0; k < 8; k++) { float x = 36 + k * 9.6f; if (fabsf(x - 72) < 14) continue; model(0, 0, 0); tube(x, 0, 112, 2.2f, x, 2.4f, 112, 0.1f, 1, hue[k % 5]); }
+    bench(55, 50, RGB(150,100,62)); bench(87, 50, RGB(150,100,62)); bench(55, 58, RGB(150,100,62)); bench(87, 58, RGB(150,100,62));
+    tufts(700, 33, 33, 111, 96, RGB(96,140,70));
+    steps(52, 104, 1, 0, 3, 2, RGB(70,66,86)); steps(91, 104, -1, 0, 3, 2, RGB(70,66,86));   /* up onto the stage */
     startAt(72, 46);
     addChest(72, 1.4f, 104); addChest(32, 0, 108); addChest(108, 0, 34);
 }
@@ -2062,18 +3053,33 @@ static void walk(float *x, float *z, float feet, float dx, float dz) {
     if (under(*x + dx, *z) <= feet + 0.55f) *x += dx;
     if (under(*x, *z + dz) <= feet + 0.55f) *z += dz;
 }
-static void pathfind(float px, float pz) {          /* flood that respects steps */
-    static int q[G * G];
-    int head = 0, tail = 0, sx = fminf(G - 1, fmaxf(0, px)), sz = fminf(G - 1, fmaxf(0, pz));
+/* two walkable layers per cell: the floor, and an upper deck if there is one */
+static int layerAt(float x, float z, float y) { float r = roofH[(int)x][(int)z]; return r > 0 && y >= r - 1; }
+static float floorL(int x, int z, int l) { return l ? roofH[x][z] : height[x][z]; }
+static int openL(int x, int z, int l) { return l ? roofH[x][z] > 0 : (roofH[x][z] <= 0 || roofH[x][z] - height[x][z] >= 2); }
+/* from cell (x,z) on layer l, which layer of (u,v) can be stepped onto with the shortest path? -1 if none */
+static int reach(int x, int z, int l, int u, int v) {
+    int best = -1;
+    if (u < 0 || v < 0 || u >= G || v >= G) return -1;
+    for (int k = 0; k < 2; k++)
+        if (openL(u, v, k) && flow[k][u][v] && fabsf(floorL(u, v, k) - floorL(x, z, l)) <= 0.55f && (best < 0 || flow[k][u][v] < flow[best][u][v])) best = k;
+    return best;
+}
+static void pathfind(float px, float py, float pz) {          /* flood that respects steps and decks */
+    static int q[G * G * 2];
+    int head = 0, tail = 0, sx = fminf(G - 1, fmaxf(0, px)), sz = fminf(G - 1, fmaxf(0, pz)), sl = layerAt(sx, sz, py);
     memset(flow, 0, sizeof(flow));
-    flow[sx][sz] = 1; q[tail++] = sx * G + sz;
+    flow[sl][sx][sz] = 1; q[tail++] = (sx * G + sz) * 2 + sl;
     while (head < tail) {
-        int x = q[head] / G, z = q[head++] % G;
+        int l = q[head] & 1, c = q[head++] / 2, x = c / G, z = c % G;
         const int d[4][2] = {{1,0},{-1,0},{0,1},{0,-1}};
         for (int i = 0; i < 4; i++) {
             int a = x + d[i][0], b = z + d[i][1];
-            if (a < 0 || b < 0 || a >= G || b >= G || flow[a][b] || fabsf(height[a][b] - height[x][z]) > 0.55f) continue;
-            flow[a][b] = flow[x][z] + 1; q[tail++] = a * G + b;
+            if (a < 0 || b < 0 || a >= G || b >= G) continue;
+            for (int k = 0; k < 2; k++) {
+                if (flow[k][a][b] || !openL(a, b, k) || fabsf(floorL(a, b, k) - floorL(x, z, l)) > 0.55f) continue;
+                flow[k][a][b] = flow[l][x][z] + 1; q[tail++] = (a * G + b) * 2 + k;
+            }
         }
     }
 }
@@ -2082,13 +3088,15 @@ static int clearLine(float x, float z, float tx, float tz) {   /* can walk strai
     if (d > 45 || d < 0.01f) return d < 0.01f;
     float nx = -dz / d * 0.35f, nz = dx / d * 0.35f;
     for (int side = -1; side <= 1; side += 2) {
-        float last = -99;
+        float last = -99, keep = probe;
         for (float t = 0; t <= d; t += 0.5f) {
+            if (last > -99) probe = last;
             float h = floorAt(x + dx * t / d + nx * side, z + dz * t / d + nz * side);
-            if (last > -99 && h - last > 0.55f) return 0;
-            if (last > -99 && last - h > 1.2f) return 0;
+            if (last > -99 && h - last > 0.55f) { probe = keep; return 0; }
+            if (last > -99 && last - h > 1.2f) { probe = keep; return 0; }
             last = h;
         }
+        probe = keep;
     }
     return 1;
 }
@@ -2125,6 +3133,7 @@ typedef struct { float x, z, yaw, t, hit, atk, die, y; int hp; float tx, tz; int
 static Zombie zed[MAXZ];
 
 static int mannequin;
+static int blocky;                      /* character style: 0 realistic, 1 blocky */
 static int bikini;                      /* club swimwear (adult dancers) */
 static float dance;                     /* raises arms for clubbers */
 /* Smooth-lit tapered tube from a to b. depth squashes the cross-section. */
@@ -2164,34 +3173,6 @@ static void ball(float x, float y, float z, float r, unsigned c) {
     }
     sides = keep;
 }
-/* women's torso front: rounded shape, with skin showing above a scoop neckline */
-static void chestFront(float cx, unsigned skin, unsigned wear, int glam) {
-    int W = sides > 8 ? 8 : 4, H = W;
-    float low = glam ? 1.385f : 1.41f;
-    for (int i = 0; i < W; i++)
-        for (int j = 0; j < H; j++) {
-            float p[4][3]; unsigned c[4];
-            for (int k = 0; k < 4; k++) {
-                float u = -0.155f + 0.31f * (i + (k == 1 || k == 2)) / W;
-                float y = 1.25f + 0.24f * (j + (k > 1)) / H;
-                float t = (y - 1.28f) / 0.18f, R = 0.155f + 0.045f * t;
-                float z = 0.09f + 0.02f * t + 0.68f * sqrtf(fmaxf(0, R*R - u*u)) + 0.003f;
-                float a = (fabsf(u) - 0.064f) / 0.05f, v = (y - 1.365f) / (y < 1.365f ? 0.042f : 0.085f);
-                float bump = expf(-(a*a*a*a * 0.6f + v*v));
-                float boost = bikini ? 1.9f : 1.0f;          /* hot topless clubbers */
-                z += (glam ? 0.062f : 0.05f) * bump * boost;
-                float n = fminf(1, fabsf(u) / 0.125f), neck = low + (1.49f - low) * n * n;
-                float cleft = expf(-u*u / 0.00018f) * (y > 1.33f && y < 1.43f ? 1 : 0);
-                float light = 0.86f + 0.2f * bump - 0.22f * cleft - (y < 1.34f ? 0.12f * bump : 0);
-                unsigned col = bikini ? skin : ((y > neck) ? skin : wear);   /* always skin when topless */
-                float r = (col & 255) * light, g = ((col >> 8) & 255) * light, bl = ((col >> 16) & 255) * light;
-                c[k] = RGB(fminf(r,255), fminf(g,255), fminf(bl,255));
-                p[k][0] = cx + u; p[k][1] = y; p[k][2] = z;
-            }
-            static const int o[6] = {0,1,2,0,2,3};
-            for (int k = 0; k < 6; k++) local(p[o[k]][0], p[o[k]][1], p[o[k]][2], c[o[k]]);
-        }
-}
 static void catZombie(const Zombie *e) {        /* big enough that body and head shots line up */
     static const unsigned furs[3] = {RGB(225,130,45), RGB(70,70,80), RGB(230,220,200)};
     unsigned f = e->hit > 0 ? RGB(255,255,255) : furs[e->kind], d = shade(f, 0.7f);
@@ -2211,115 +3192,76 @@ static void catZombie(const Zombie *e) {        /* big enough that body and head
     tube(0, 1.05f, -0.55f, 0.07f, w * 0.2f, 1.75f, -0.9f, 0.04f, 1, f);                  /* tail */
     tall = 1;
 }
-static void zombie(const Zombie *e, int i) {
-    if (map == 3) { catZombie(e); return; }
-    static const unsigned skins[3] = {RGB(250,212,184), RGB(242,198,168), RGB(253,222,200)};
-    static const unsigned blondes[3] = {RGB(250,215,120), RGB(255,232,165), RGB(215,170,90)};
-    static const unsigned outfits[4] = {RGB(200,35,60), RGB(245,245,248), RGB(40,35,52), RGB(70,150,215)};
-    static const unsigned suits[3] = {RGB(45,45,58), RGB(40,55,100), RGB(195,180,155)};
-    int man = i & 1, k = i / 2, glam = i == 0;
-    unsigned skin = skins[man ? 1 + k % 2 : k % 3], hair = man ? RGB(42,30,30) : blondes[k % 3];
-    unsigned wear = man ? suits[k % 3] : outfits[k % 4];
-    unsigned legs = man ? shade(wear, 0.8f) : (k & 1 ? RGB(60,85,140) : skin);   /* jeans or skirt */
-    unsigned shoes = man ? RGB(70,42,30) : outfits[(k + 2) % 4];
-    if (glam) { hair = RGB(255,225,140); wear = RGB(225,20,60); legs = RGB(55,85,150); shoes = RGB(250,250,250); }
-    if (bikini) { wear = outfits[k % 4]; legs = skin; }
-    if (mannequin) skin = wear = legs = shoes = hair = RGB(228,205,175);
-    if (e->hit > 0) skin = wear = legs = RGB(255,255,255);
-    float w = sinf(e->t * 7), x = sinf(e->t * 3.5f) * 0.05f, b = man ? 1.2f : 1;  /* build */
+/* who wears what: odd numbers are men; some of the women wear business suits */
+static int suited(int i) { return !(i & 1) && !bikini && !mannequin && (dance != 0 || (i / 2) % 4 == 1 || (i / 2) % 4 == 2); }
+static unsigned womanHair(int i) {
+    static const unsigned h[6] = {RGB(250,215,120), RGB(95,58,38), RGB(255,232,165), RGB(62,38,30), RGB(215,170,90), RGB(130,78,45)};
+    return h[(i / 2) % 6];
+}
+/* chunky block-figure style */
+static void blockyZombie(const Zombie *e, int i) {
+    static const unsigned tops[4] = {RGB(255,90,160), RGB(245,245,248), RGB(150,100,230), RGB(70,180,225)};
+    int man = i & 1, k = i / 2, suit = suited(i) || man;
+    unsigned skin = RGB(248,208,180), hair = man ? RGB(52,36,32) : womanHair(i), black = RGB(30,30,40), white = RGB(245,245,250);
+    unsigned wear = suit ? (man && k % 2 ? RGB(40,55,100) : black) : tops[k % 4];
+    unsigned legs = suit ? shade(wear, 0.85f) : (bikini ? skin : (k & 1 ? RGB(70,100,165) : black));
+    if (bikini) wear = tops[k % 4];
+    if (e->hit > 0) skin = wear = legs = hair = white;
+    float w = sinf(e->t * 7), b = e->kind == 2 ? 1.3f : 1;
     model(e->x, e->z, e->yaw); oy = e->y;
     tall = (e->kind == 2 ? 1.22f : 1) * (e->hp > 0 ? 1 : fmaxf(0.08f, e->die / 0.6f));
-    if (e->kind == 2) { b *= 1.45f; wear = shade(wear, 0.55f); }
     for (int s = -1; s <= 1; s += 2) {
-        float step = w * s * 0.18f, arm = w * s * 0.07f - (dance == 0 && i % 3 == s + 1 ? 0.22f : 0), l = s * 0.11f, a = s * 0.25f * b + x;
-        tube(l, 0.50f, step * 0.7f, 0.065f * b, l, 0.93f, 0, 0.095f * b, 1, legs);
-        tube(l, 0.07f, step, 0.045f * b, l, 0.52f, step * 0.7f, 0.07f * b, 1, legs);
-        tube(l, 0.05f, step - 0.05f, 0.06f, l, 0.04f, step + 0.19f, 0.04f, 0.7f, shoes);
-        tube(a, 1.50f, 0.11f, 0.055f * b, a + s * 0.04f, 1.36f + dance * 0.1f, 0.30f, 0.042f * b, 1, man ? wear : skin);
-        tube(a + s * 0.04f, 1.36f + dance * 0.1f, 0.30f, 0.042f * b, a, 1.34f + arm + dance * 0.5f, 0.66f - dance * 0.3f, 0.028f, 1, man ? wear : skin);
-        tube(a, 1.34f + arm + dance * 0.5f, 0.65f - dance * 0.3f, 0.032f, a, 1.33f + arm + dance * 0.62f, 0.77f - dance * 0.32f, 0.02f, 0.6f, skin);
-        if (!man) {            /* fitted top has a bust shape; face-framing hair */
-            tube(s * 0.14f + x, 1.55f, 0.20f, 0.03f, s * 0.13f + x, 1.93f, 0.22f, 0.05f, 1, hair);
-        }
-        box(s * 0.05f + x, 1.815f, 0.308f, 0.016f, 0.015f, 0.006f, RGB(8,8,10));   /* black eyes */
+        box(s * 0.11f * b, 0.5f, w * s * 0.09f, 0.095f * b, 0.45f, 0.1f, legs);
+        box(s * 0.11f * b, 0.05f, w * s * 0.14f + 0.03f, 0.1f * b, 0.055f, 0.14f, man ? RGB(70,42,30) : black);
+        float ay = 1.4f + (dance ? dance * 0.3f : w * s * 0.04f);
+        box(s * 0.33f * b, ay, 0.22f, 0.075f, 0.075f, 0.27f, suit ? wear : skin);
+        box(s * 0.33f * b, ay, 0.55f, 0.07f, 0.07f, 0.065f, skin);
     }
-    tube(0, 0.86f, 0.02f, man ? 0.19f : 0.205f, 0, 1.04f, 0.04f, man ? 0.18f : 0.135f, 0.68f, man ? legs : (bikini ? skin : wear));
-    if (bikini) tube(0, 0.86f, 0.02f, 0.21f, 0, 0.98f, 0.035f, 0.166f, 0.7f, wear);   /* bottoms */
-    if (!man && !bikini && !(k & 1)) tube(0, 0.70f, 0.02f, 0.21f, 0, 0.95f, 0.02f, 0.19f, 0.7f, wear);
-    tube(0, 1.03f, 0.04f, man ? 0.18f : 0.13f, x, 1.29f, 0.09f, man ? 0.2f : 0.14f, 0.65f, man ? wear : skin);
-    tube(x, 1.28f, 0.09f, man ? 0.2f : 0.155f, x, 1.46f, 0.11f, 0.2f * b, 0.68f, wear);
-    if (!man) chestFront(x, skin, wear, glam);
-
-    tube(x, 1.46f, 0.11f, 0.2f * b, x, 1.57f, 0.12f, 0.085f, 0.6f, man ? wear : skin);
-    tube(x, 1.55f, 0.13f, 0.048f * b, x, 1.69f, 0.17f, 0.046f * b, 1, skin);
-    {   /* rounded skull, jaw and chin */
-        static const float Y[6] = {1.66f, 1.71f, 1.77f, 1.85f, 1.91f, 1.945f}, Rm[6] = {0.085f, 0.12f, 0.135f, 0.138f, 0.112f, 0.05f};
-        for (int k2 = 0; k2 < 5; k2++)
-            tube(x, Y[k2], 0.17f, k2 == 0 && !man ? 0.055f : Rm[k2], x, Y[k2+1], 0.17f, Rm[k2+1], 1, skin);
+    box(0, 1.0f, 0, (man ? 0.22f : 0.19f) * b, 0.07f, 0.12f, legs);
+    if (bikini) { box(0, 1.16f, 0, 0.17f, 0.1f, 0.11f, skin); box(0, 1.38f, 0, 0.23f, 0.12f, 0.13f, wear); box(0, 1.52f, 0, 0.23f, 0.025f, 0.12f, skin); }
+    else box(0, 1.29f, 0, (man ? 0.25f : 0.22f) * b, 0.24f, 0.13f * b, wear);
+    if (suit) {
+        box(0, 1.4f, 0.135f * b, 0.055f, 0.125f, 0.006f, white);
+        if (man) box(0, 1.37f, 0.143f * b, 0.02f, 0.1f, 0.004f, RGB(180,30,55));
+        for (int s = -1; s <= 1; s += 2) box(s * 0.08f, 1.43f, 0.142f * b, 0.025f, 0.095f, 0.004f, shade(wear, 1.5f));
     }
-    if (sides > 8)
-        for (int s = -1; s <= 1; s += 2) {
-            ball(x + s * 0.136f, 1.795f, 0.17f, 0.026f, skin);                                  /* ears */
-            ball(x + s * 0.25f * b, 1.49f, 0.11f, 0.068f * b, bikini ? skin : wear);         /* shoulders */
-            ball(x + s * 0.11f, 0.52f, w * s * 0.126f, 0.066f * b, legs);                       /* knees */
-            box(x + s * 0.052f, 1.846f, 0.306f, 0.03f, 0.006f, 0.006f, shade(hair, 0.7f));      /* brows */
-            box(x + s * (0.25f * b - 0.03f), 1.34f + w * s * 0.07f + dance * 0.55f, 0.73f - dance * 0.3f, 0.012f, 0.012f, 0.035f, skin);
-            if (!man) ball(x + s * 0.145f, 1.755f, 0.18f, 0.014f, RGB(255,205,70));             /* earrings */
-        }
-    if (sides > 5 && !bikini) {
-        tube(x * 0.5f, 1.02f, 0.04f, man ? 0.187f : 0.138f, x * 0.5f, 1.065f, 0.043f, man ? 0.189f : 0.14f, 0.68f, RGB(35,28,32));  /* belt */
-        box(x * 0.5f, 1.043f, 0.04f + (man ? 0.132f : 0.098f), 0.028f, 0.02f, 0.006f, RGB(255,205,70));
+    box(0, 1.775f, 0.03f, 0.22f, 0.22f, 0.2f, skin);                                      /* head */
+    {   float p[3] = {-0.22f, 1.555f, 0.231f}, q[3] = {0.22f, 1.555f, 0.231f}, r[3] = {0.22f, 1.995f, 0.231f}, t[3] = {-0.22f, 1.995f, 0.231f};
+        quad(p, q, r, t, e->hit > 0 ? white : RGB(245,200,172));    /* evenly lit face */
     }
-    if (man && sides > 5) {
-        box(x, 1.46f, 0.256f, 0.017f, 0.085f, 0.004f, RGB(170,25,50));                          /* tie */
-        for (int s = -1; s <= 1; s += 2) box(x + s * 0.062f, 1.55f, 0.235f, 0.02f, 0.05f, 0.008f, shade(wear, 0.7f));
+    box(0, 2.01f, 0.01f, 0.245f, 0.06f, 0.23f, hair);
+    box(0, man ? 1.87f : 1.66f, -0.2f, 0.245f, man ? 0.14f : 0.36f, 0.06f, hair);
+    if (!man) for (int s = -1; s <= 1; s += 2) box(s * 0.235f, 1.72f, 0.02f, 0.03f, 0.3f, 0.19f, hair);
+    box(man ? 0 : -0.08f, 1.955f, 0.235f, man ? 0.23f : 0.15f, 0.035f, 0.012f, hair);     /* fringe */
+    if (suit) {                                                                          /* black shades */
+        box(0, 1.815f, 0.236f, 0.185f, 0.012f, 0.008f, black);
+        for (int s = -1; s <= 1; s += 2) { box(s * 0.095f, 1.795f, 0.24f, 0.075f, 0.042f, 0.008f, black); box(s * 0.095f - 0.03f, 1.812f, 0.25f, 0.018f, 0.009f, 0.002f, RGB(160,190,230)); }
+    } else for (int s = -1; s <= 1; s += 2) {
+        box(s * 0.09f, 1.8f, 0.236f, 0.038f, 0.05f, 0.006f, black);
+        box(s * 0.09f - 0.014f, 1.825f, 0.244f, 0.012f, 0.012f, 0.002f, white);
+        if (!man) box(s * 0.11f, 1.862f, 0.237f, 0.055f, 0.009f, 0.005f, black);          /* lashes */
     }
-    if (man) {
-        box(x, 1.54f, 0.245f, 0.045f, 0.1f, 0.008f, RGB(240,240,240));          /* shirt */
-        box(x, 1.815f, 0.312f, 0.115f, 0.03f, 0.008f, RGB(12,12,18));           /* shades */
-        for (int s = -1; s <= 1; s += 2)
-            box(s * 0.135f + x, 1.825f, 0.23f, 0.006f, 0.008f, 0.085f, RGB(12,12,18));
-        if (sides > 4) box(x - 0.05f, 1.825f, 0.321f, 0.022f, 0.005f, 0.001f, RGB(140,160,200));
-        tube(x, 1.88f, 0.17f, 0.148f, x, 1.99f, 0.11f, 0.095f, 1, hair);        /* slicked back */
-        tube(x, 1.72f, 0.07f, 0.09f, x, 1.93f, 0.08f, 0.135f, 0.7f, hair);
-        box(x, 1.54f, 0.245f, 0.045f, 0.1f, 0.008f, RGB(240,240,240));          /* shirt */
-    } else {
-        tube(x, 1.88f, 0.15f, 0.165f, x, 2.03f, 0.14f, 0.08f, 1, hair);
-        tube(x - w * 0.04f, 1.30f, -0.02f, 0.11f, x, 1.93f, 0.05f, 0.165f, 0.55f, hair);
-    }
-    if (!man && sides > 5)
-        for (int s = -1; s <= 1; s += 2) {
-            ball(x + s * 0.15f, 1.83f, 0.14f, 0.065f, hair);
-            tube(x + s * 0.15f, 1.60f, 0.12f, 0.055f, x + s * 0.14f, 1.83f, 0.14f, 0.06f, 1, hair);
-            tube(x + s * 0.19f, 1.42f, 0.08f, 0.03f, x + s * 0.15f, 1.60f, 0.12f, 0.055f, 1, hair);
-        }
-    box(x, 1.775f, 0.312f, 0.016f, 0.028f, 0.012f, shade(skin, 0.92f));         /* nose */
-    if (sides > 4)
-        box(x, 1.722f, 0.29f, 0.04f, 0.011f, 0.008f, man ? RGB(150,85,75) : RGB(205,70,90));
-    if (sides > 8 && !mannequin) {                      /* close-up detail */
-        unsigned blood = RGB(150,15,25), ink = RGB(30,24,30);
-        if (dance == 0) {
-            box(x, 1.722f, 0.3f, 0.036f, 0.02f, 0.006f, ink);                                  /* open, hungry mouth */
-            for (int k = -2; k <= 2; k++) box(x + k * 0.013f, 1.736f, 0.307f, 0.005f, 0.007f, 0.002f, RGB(245,240,220));
-            box(x + (i & 2 ? 0.03f : -0.03f), 1.70f, 0.302f, 0.008f, 0.022f, 0.004f, blood);
-            for (int k = 0; k < 5; k++)                                                        /* stains on the clothes */
-                box(x + ((i * 7 + k * 5) % 9 - 4) * 0.028f, 1.08f + ((i + k * 3) % 7) * 0.052f, man ? 0.245f : 0.205f,
-                    0.012f + k % 3 * 0.007f, 0.01f + k % 2 * 0.014f, 0.004f, blood);
-        }
-        for (int s = -1; s <= 1; s += 2) {
-            box(s * 0.11f, 0.008f, w * s * 0.18f + 0.07f, 0.065f, 0.012f, 0.13f, ink);          /* soles */
-            box(s * 0.11f, 0.13f, w * s * 0.18f, 0.058f, 0.012f, 0.058f, shade(legs, 0.7f));    /* cuffs */
-            for (int k = -1; k <= 1; k++)                                                      /* fingers */
-                box(s * 0.25f * b + x + k * 0.016f, 1.33f + w * s * 0.07f + dance * 0.6f - (dance == 0 && i % 3 == s + 1 ? 0.22f : 0),
-                    0.80f - dance * 0.32f, 0.006f, 0.007f, 0.03f, skin);
-        }
-        if (man && i % 5 == 1) { tube(x, 1.93f, 0.17f, 0.152f, x, 2.04f, 0.17f, 0.09f, 1, RGB(200,45,50));   /* cap */
-                                 box(x, 1.945f, 0.33f, 0.09f, 0.008f, 0.07f, RGB(200,45,50)); }
-        else if (man && i % 5 == 3) for (int k = -3; k <= 3; k++) box(x + k * 0.03f, 2.0f - abs(k) * 0.012f, 0.16f, 0.012f, 0.05f, 0.07f, hair);
-        if (man && i % 4 == 3) { box(x, 1.3f, -0.09f, 0.16f, 0.2f, 0.08f, RGB(70,85,55)); box(x, 1.2f, -0.18f, 0.11f, 0.08f, 0.02f, RGB(95,110,70)); }  /* backpack */
-        if (!man && i % 4 == 2) ball(x, 1.78f, -0.03f, 0.09f, hair);                            /* ponytail bun */
-    }
+    if (!man) for (int s = -1; s <= 1; s += 2) box(s * 0.15f, 1.72f, 0.234f, 0.032f, 0.016f, 0.003f, RGB(245,150,150));
+    box(0, 1.665f, 0.236f, 0.06f, 0.018f, 0.006f, man ? RGB(120,60,55) : RGB(210,55,90));
+    box(0.04f, 1.635f, 0.238f, 0.012f, 0.026f, 0.004f, RGB(150,15,25));
     tall = 1;
+}
+static void zombie(const Zombie *e, int i) {
+    if (map == 3) { catZombie(e); return; }
+    if (blocky) { blockyZombie(e, i); return; }
+    static const int women[8] = {0, 3, 1, 5, 2, 4, 7, 6}, men[4] = {8, 9, 10, 9};
+    int look = i & 1 ? men[(i / 2) % 4] : women[(i / 2) % 8];
+    float dx = e->x - camX, dz = e->z - camZ_;
+    Actor *a = addActor(look, e->x, e->y, e->z, e->yaw, dx * dx + dz * dz);
+    float w = sinf(e->t * 7);
+    a->legs = w * 27;
+    a->armL = dance ? 120 + dance * 40 : 78 + w * 7;
+    a->armR = dance ? 150 - dance * 45 : (i % 3 ? 66 - w * 7 : 22 - w * 25);
+    a->spread = dance ? 18 + dance * 8 : 3;
+    a->y += fabsf(sinf(e->t * 7)) * 0.025f;
+    a->scale = e->kind == 2 ? 1.22f : (look < 8 ? 1.0f : 1.03f);
+    a->flash = e->hit > 0;
+    if (e->hp <= 0) { a->fall = 88 * (1 - fmaxf(0, e->die) / 0.6f); a->armL = a->armR = 40; }
 }
 
 /* ---------- Rounds and zombie behaviour ---------- */
@@ -2338,21 +3280,21 @@ static int spawnSpot(float px, float pz, float *x, float *z) {
         float d = (a - px) * (a - px) + (b - pz) * (b - pz);
         probe = 0;
         if (d < nearest * nearest || d > (k < 40 ? 38 * 38 : 70 * 70)) continue;
-        if (!flow[(int)a][(int)b] || under(a, b) != 0 || onLava(a, b)) continue;
+        if (!flow[0][(int)a][(int)b] || under(a, b) != 0 || onLava(a, b)) continue;
         *x = a; *z = b;
         return 1;
     }
     return 0;
 }
 /* next cell along the path, never cutting a corner; 0 if this cell has no path */
-static int flowNext(float x, float z, float *tx, float *tz) {
+static int flowNext(float x, float z, float y, float *tx, float *tz) {
     int cx = x, cz = z;
     if (cx < 1 || cz < 1 || cx >= G - 1 || cz >= G - 1) return 0;
-    int bx = cx, bz = cz, best = flow[cx][cz] ? flow[cx][cz] : 1 << 30;
+    int cl = layerAt(x, z, y), bx = cx, bz = cz, best = flow[cl][cx][cz] ? flow[cl][cx][cz] : 1 << 30;
     const int d[4][2] = {{1,0},{-1,0},{0,1},{0,-1}};
     for (int i = 0; i < 4; i++) {
-        int u = cx + d[i][0], v = cz + d[i][1];
-        if (flow[u][v] && flow[u][v] < best) { best = flow[u][v]; bx = u; bz = v; }
+        int u = cx + d[i][0], v = cz + d[i][1], k = reach(cx, cz, cl, u, v);
+        if (k >= 0 && flow[k][u][v] < best) { best = flow[k][u][v]; bx = u; bz = v; }
     }
     if (bx == cx && bz == cz) return 0;
     *tx = bx + 0.5f; *tz = bz + 0.5f;
@@ -2396,8 +3338,8 @@ static float zombiesUpdate(float px, float py, float pz, float dt, int frame, in
         /* stuck? follow the path cell by cell; still stuck, come back somewhere better */
         if ((e->check += dt) >= 0.8f) {
             float moved = (e->x - e->lx) * (e->x - e->lx) + (e->z - e->lz) * (e->z - e->lz);
-            int pathless = !flow[(int)e->x][(int)e->z];
-            if (dist > 3 && (moved < 0.5f || pathless)) { e->stuck++; e->strict = 4; }
+            int pathless = !flow[layerAt(e->x, e->z, e->y)][(int)e->x][(int)e->z];
+            if ((dist > 3 || fabsf(py - e->y) > 1.5f) && (moved < 0.5f || pathless)) { e->stuck++; e->strict = 4; }
             else if (e->strict <= 0) e->stuck = 0;
             e->check = 0; e->lx = e->x; e->lz = e->z;
             float x, z;
@@ -2406,26 +3348,27 @@ static float zombiesUpdate(float px, float py, float pz, float dt, int frame, in
                 continue;
             }
         }
-        if (e->strict > 0 && flowNext(e->x, e->z, &tx, &tz)) {
+        if (e->strict > 0 && flowNext(e->x, e->z, e->y, &tx, &tz)) {
             e->tx = tx; e->tz = tz;
         } else if ((frame + i) % 6 == 0) {          /* re-plan a few times a second */
             tx = px; tz = pz;
             float side = (i % 5 - 2) * fminf(4, dist * 0.25f);             /* fan out to surround */
             float ox2 = px - dz / dist * side, oz2 = pz + dx / dist * side;
-            if (dist > 5 && clearLine(e->x, e->z, ox2, oz2)) { tx = ox2; tz = oz2; }
-            else if (!clearLine(e->x, e->z, px, pz) && e->x >= 0 && flow[(int)e->x][(int)e->z]) {
-                int cx = e->x, cz = e->z;                      /* walk the path ahead, aim at the furthest visible cell */
+            int level = fabsf(py - e->y) < 1.2f;
+            if (level && dist > 5 && clearLine(e->x, e->z, ox2, oz2)) { tx = ox2; tz = oz2; }
+            else if ((!level || !clearLine(e->x, e->z, px, pz)) && e->x >= 0 && flow[layerAt(e->x, e->z, e->y)][(int)e->x][(int)e->z]) {
+                int cx = e->x, cz = e->z, cl = layerAt(e->x, e->z, e->y);      /* walk the path ahead, aim at the furthest visible cell */
                 for (int n = 0; n < 12; n++) {
-                    int bx = cx, bz = cz;
+                    int bx = cx, bz = cz, bl = cl;
                     for (int a = -1; a <= 1; a++)
                         for (int c = -1; c <= 1; c++) {
-                            int u = cx + a, v = cz + c;
-                            if (u < 0 || v < 0 || u >= G || v >= G || !flow[u][v] || flow[u][v] >= flow[bx][bz]) continue;
-                            if (a && c && (!flow[u][cz] || !flow[cx][v])) continue;
-                            bx = u; bz = v;
+                            int u = cx + a, v = cz + c, k = reach(cx, cz, cl, u, v);
+                            if (k < 0 || flow[k][u][v] >= flow[bl][bx][bz]) continue;
+                            if (a && c && (reach(cx, cz, cl, u, cz) < 0 || reach(cx, cz, cl, cx, v) < 0)) continue;
+                            bx = u; bz = v; bl = k;
                         }
-                    if (bx == cx && bz == cz) break;
-                    cx = bx; cz = bz;
+                    if (bx == cx && bz == cz && bl == cl) break;
+                    cx = bx; cz = bz; cl = bl;
                     if (n < 2 || clearLine(e->x, e->z, cx + 0.5f, cz + 0.5f)) { tx = cx + 0.5f; tz = cz + 0.5f; }
                 }
             }
@@ -2473,14 +3416,16 @@ static void clubbers(float t, float d2) {
     for (int i = 0; i < 16; i++)                                  /* raining cash */
         box(clubX + 3 + (i * 37 % 70) * 0.1f, 4.5f - fmodf(t * 0.8f + i * 0.29f, 4.4f),
             clubZ + 8 + (i * 23 % 40) * 0.1f, 0.09f, 0.008f, 0.05f, RGB(130,220,140));
+    static const int crowd_[7] = {9, 5, 3, 8, 0, 1, 2};
     for (int i = 0; i < 7; i++) {
-        Zombie e = {clubX + c[i].x, clubZ + c[i].z, c[i].yaw, t * 0.6f + i, 0, 0, 0, 0, 1};
-        dance = 0.5f + 0.5f * sinf(t * 2 * PI * 2.217f + i);
-        e.y = dance * 0.06f;
-        sides = d2 < 100 ? 10 : 6;
-        bikini = !(c[i].who & 1);
-        zombie(&e, c[i].who);
-        bikini = 0;
+        float x = clubX + c[i].x, z = clubZ + c[i].z, d = 0.5f + 0.5f * sinf(t * 2 * PI * 2.217f + i);
+        if (blocky) {
+            Zombie e = {x, z, c[i].yaw, t * 0.6f + i, 0, 0, 0, 0, 1};
+            dance = d; e.y = d * 0.06f; zombie(&e, c[i].who); dance = 0;
+            continue;
+        }
+        Actor *a = addActor(crowd_[i], x, d * 0.05f, z, c[i].yaw + sinf(t * 2 + i) * 0.35f, d2);
+        a->armL = 55 + 95 * d; a->armR = 150 - 90 * d; a->spread = 14 + 12 * d; a->legs = sinf(t * 2 * PI * 1.108f + i) * 9;
     }
     dance = 0;
 }
@@ -2522,14 +3467,6 @@ static int explode(float x, float y, float z, float r, int power) {   /* returns
         }
     }
     return points;
-}
-static void draw(const Vert *base, int first, int count) {
-    for (; count > 0; first += 30000, count -= 30000) {
-        const char *p = (const char *)base + first * sizeof(Vert);
-        glVertexPointer(3, GL_FLOAT, sizeof(Vert), p);
-        glColorPointer(4, GL_UNSIGNED_BYTE, sizeof(Vert), p + offsetof(Vert, c));
-        glDrawArrays(GL_TRIANGLES, 0, count > 30000 ? 30000 : count);
-    }
 }
 
 /* ---------- Gun skins: each face is split into small shimmering facets ---------- */
@@ -2647,6 +3584,7 @@ int main(void) {
     int meds = 1, nades = 2, near = -1, lastWave = 1;
     GLuint vbo;
     glGenBuffers(1, &vbo);
+    buildPeople();
     load(0, vbo);
     
     int menu = 1, pick = 0, drive = -1;
@@ -2698,13 +3636,14 @@ int main(void) {
             hx = map == 0 ? -7 : -999; hz = map == 0 ? 60 : (map == 1 ? 94 : 103); meds = 1; nades = 2; fuse = boom = 0; py = 0; lastWave = 1;
             mags[0] = 30; res[0] = 180; mags[1] = 40; res[1] = 240; mags[2] = 100; res[2] = 300; mags[3] = 20; res[3] = 80; mags[4] = 1; res[4] = 6;
             gun = paused = 0; hitT = 0; wave = 1; left = map == 6 || map == 9 ? 0 : roundSize(1); score = dead = restart = 0;
-            pathfind(px, pz); pinReset();
+            pathfind(px, py, pz); pinReset();
         }
         SceUInt64 now = sceKernelGetProcessTimeWide();
         float dt = fminf((now - last) / 1000000.0f, 0.05f);
         last = now;
         clockT += dt;
         fps += (1.0f / fmaxf(dt, 0.001f) - fps) * 0.05f;
+        quality = fminf(1, fmaxf(0.2f, quality + (fps < 27 ? -0.5f : (fps > 29 ? 0.15f : 0)) * dt));
 
         SceCtrlData pad;
         sceCtrlPeekBufferPositive(0, &pad, 1);
@@ -2734,18 +3673,19 @@ int main(void) {
             if (hit & SCE_CTRL_START) restart = 1;
         } else if (paused) {
             engVol = 0;
-            if (hit & SCE_CTRL_UP) choice = (choice + 5) % 6;
-            if (hit & SCE_CTRL_DOWN) choice = (choice + 1) % 6;
+            if (hit & SCE_CTRL_UP) choice = (choice + 6) % 7;
+            if (hit & SCE_CTRL_DOWN) choice = (choice + 1) % 7;
+            if (choice == 2 && (hit & (SCE_CTRL_LEFT | SCE_CTRL_RIGHT | SCE_CTRL_CROSS))) blocky = !blocky;
             if (choice == 1 && (hit & (SCE_CTRL_LEFT | SCE_CTRL_RIGHT | SCE_CTRL_CROSS)))
                 skin = (skin + (hit & SCE_CTRL_LEFT ? 2 : 1)) % 3;
-            if (choice == 2 && (hit & SCE_CTRL_LEFT) && fov > 56) fov -= 4;
-            if (choice == 2 && (hit & SCE_CTRL_RIGHT) && fov < 96) fov += 4;
+            if (choice == 3 && (hit & SCE_CTRL_LEFT) && fov > 56) fov -= 4;
+            if (choice == 3 && (hit & SCE_CTRL_RIGHT) && fov < 96) fov += 4;
             if (hit & SCE_CTRL_START) paused = 0;
             if (hit & SCE_CTRL_CROSS) {
                 if (choice == 0) paused = 0;
-                else if (choice == 3) restart = 1;
-                else if (choice == 4) { menu = 1; paused = 0; restart = 1; }
-                else if (choice == 5) break;
+                else if (choice == 4) restart = 1;
+                else if (choice == 5) { menu = 1; paused = 0; restart = 1; }
+                else if (choice == 6) break;
             }
         } else if (hit & SCE_CTRL_START) { paused = 1; choice = 0; }
         else if (map == 6) { pinUpdate(pad.buttons, hit, dt); music = engVol = 0; }
@@ -3079,7 +4019,7 @@ int main(void) {
             }
 
             /* zombies: kill effects, then spawn, path to player, attack */
-            if (++frame % 10 == 0) pathfind(px, pz);
+            if (++frame % 10 == 0) pathfind(px, py, pz);
             for (int i = 0; i < MAXZ; i++) {
                 Zombie *e = &zed[i];
                 if (e->hp <= 0 && !e->counted && e->die > 0) {           /* neon burst on a kill */
@@ -3163,7 +4103,7 @@ int main(void) {
         if (map == 6) { float sh = nudgeT > 0 ? sinf(nudgeT * 90) * 0.5f : 0; gluLookAt(72 + sh, 29, camZ - 27, 72 + sh, 0, camZ, 0, 1, 0); }
         else if (menu && map == 9) gluLookAt(72 + sinf(orbit) * 16, 13, 46, 72, 3, 100, 0, 1, 0);
         else if (menu && (map == 1 || map == 3 || map == 4 || map == 7 || map == 8)) gluLookAt(72 + sinf(orbit) * 27, 8.5f, 72 + cosf(orbit) * 27, 72, 0.5f, 72, 0, 1, 0);
-        else if (menu && map == 5) gluLookAt(72 + sinf(orbit) * 48, 27, 72 + cosf(orbit) * 48, 72, 0, 72, 0, 1, 0);
+        else if (menu && map == 5) gluLookAt(72 + sinf(orbit) * 66, 36, 72 + cosf(orbit) * 66, 72, 0, 72, 0, 1, 0);
         else if (menu && map == 4) gluLookAt(72 + sinf(orbit) * 27, 8.5f, 72 + cosf(orbit) * 27, 72, 0.5f, 72, 0, 1, 0);
         else if (menu) gluLookAt(cx0 + sinf(orbit) * 55, 34, cz0 + cosf(orbit) * 55, cx0, 2, cz0, 0, 1, 0);
         else if (fly == 2) gluLookAt(px - sinf(yaw) * 30, py + 11, pz - cosf(yaw) * 30, px, py + 2, pz, 0, 1, 0);
@@ -3173,22 +4113,25 @@ int main(void) {
         else gluLookAt(px, ey, pz, px + lookX, ey + lookY, pz + lookZ, 0, 1, 0);
 
         nv = 0;
+        actorClear(); camX = px; camZ_ = pz;
+        static Vert zshad[90000];
+        int zs = 0;
         sky(menu ? cx0 : px, menu ? cz0 : pz);
         int skyN = nv;
         if (map == 6) pinDraw(clockT);
-        if (map == 9) { sides = 5; festDraw(clockT, fsel, menu ? 72 : px, menu ? 40 : pz); }
+        viewX = menu ? 0 : sinf(yaw); viewZ = menu ? 1 : cosf(yaw);
+        if (map == 9) { sides = 5; festDraw(clockT, fsel, menu ? 72 : px, menu ? 56 : pz); }
         if (map == 4) { if (menu) skaterPlace(clockT); drawSkaters(clockT, menu ? 72 : px, menu ? 72 : pz); }
         if (map == 11) drawTrain();
-        static Vert zshad[90000];
-        int zs = 0;
         for (int i = 0; i < MAXZ; i++) {
             if (zed[i].hp <= 0 && zed[i].die <= 0) continue;
             float dx = zed[i].x - px, dz = zed[i].z - pz, d2 = dx * dx + dz * dz;
-            if (nv > 150000 || d2 > 8100 || dx * sinf(yaw) + dz * cosf(yaw) < -3) continue;   /* not visible */
+            if ((blocky && nv > 150000) || d2 > 8100 || dx * sinf(yaw) + dz * cosf(yaw) < -3) continue;   /* not visible */
             sides = d2 < 30 ? 10 : (d2 < 150 ? 7 : (d2 < 600 ? 5 : 4));
             int from = nv;
             zombie(&zed[i], i);
-            if (d2 < 250) cast(dbuf, from, nv, zshad, &zs, 90000, zed[i].y);
+            if (d2 < 250 && nv > from) cast(dbuf, from, nv, zshad, &zs, 90000, zed[i].y);
+            else if (d2 < 600 && zed[i].hp > 0) footShadow(zshad, &zs, 90000, zed[i].x, zed[i].y, zed[i].z, 0.42f);
         }
         {
             float dx = clubX + 7 - px, dz = clubZ + 7 - pz, d2 = dx * dx + dz * dz;
@@ -3314,6 +4257,7 @@ int main(void) {
         draw(0, 0, worldN);
         glBindBuffer(GL_ARRAY_BUFFER, 0);
         draw(dbuf, skyN, zedN);
+        drawActors();
 
         /* shadows: depth test stops overlaps from darkening twice */
         glEnable(GL_BLEND); glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
@@ -3564,13 +4508,13 @@ int main(void) {
             text(348, 300, 6, "PRESS START", white);
         }
         if (paused) {
-            const char *items[6] = {"RESUME", skin == 0 ? "< STANDARD >" : (skin == 1 ? "< GOLD >" : "< DIAMOND >"), "FOV", "RESTART", "MAPS", "QUIT"};
-            rect(0, 0, 960, 544, RGBA(12,4,35, choice == 1 ? 90 : 190));
-            text(366, 110, 10, "PAUSED", RGB(40,240,255));
-            for (int i = 0; i < 6; i++) {
-                if (i == choice) rect(340, 190 + i * 58, 280, 50, RGBA(255,40,170,200));
-                text(480 - (strlen(items[i]) * 20 - 5) / 2.0f, 202 + i * 58, 5, items[i], white);
-                if (i == 2) number(540, 202 + i * 58, 5, fov, white);
+            const char *items[7] = {"RESUME", skin == 0 ? "< STANDARD >" : (skin == 1 ? "< GOLD >" : "< DIAMOND >"), blocky ? "< BLOCKY >" : "< REALISTIC >", "FOV", "RESTART", "MAPS", "QUIT"};
+            rect(0, 0, 960, 544, RGBA(12,4,35, choice == 1 || choice == 2 ? 70 : 190));
+            text(366, 100, 10, "PAUSED", RGB(40,240,255));
+            for (int i = 0; i < 7; i++) {
+                if (i == choice) rect(340, 176 + i * 50, 280, 44, RGBA(255,40,170,200));
+                text(480 - (strlen(items[i]) * 20 - 5) / 2.0f, 186 + i * 50, 5, items[i], white);
+                if (i == 3) number(540, 186 + i * 50, 5, fov, white);
             }
         }
         if (menu) {
