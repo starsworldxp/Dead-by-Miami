@@ -37,7 +37,7 @@ static struct { float x, z, h, bz, tz, db, dt, fb, ft; } lift[40];
 static int liftN;
 static int chestN;
 static float oy;
-static Vert shad[90000], spill[4000];    /* baked shadows and neon light pools */
+static Vert shad[90000], spill[20000];    /* baked shadows and neon light pools */
 static int shadN, spillN;              /* path distance to the player */
 static float ox, oz, oc = 1, os, tall = 1; /* model transform */
 
@@ -968,6 +968,90 @@ static void barrakett(void) {
     addChest(68, 0, 74); addChest(20, 0, 20); addChest(122, 0, 20); addChest(72, 0, 118);
 }
 /* small debris and cracks so open ground never looks bare */
+/* Neon Alley: rain-slick night city. Signs use raw colours so they glow against dim walls */
+static void halo(float ax, float az, float bx, float bz, float y, float r, unsigned c) {   /* soft light on a wall */
+    unsigned o = c & 0xFFFFFF;
+    for (int s = -1; s <= 1; s += 2) {
+        Vert a = {ax, y, az, c}, b = {bx, y, bz, c}, d = {bx, y + s * r, bz, o}, e = {ax, y + s * r, az, o};
+        Vert q[6] = {a, b, d, a, d, e};
+        for (int i = 0; i < 6; i++) spill[spillN++] = q[i];
+    }
+}
+static void streakLight(float x, float z, float dx, float dz, float len, unsigned c) {      /* wet reflection */
+    unsigned in = (c & 0xFFFFFF) | 0x70000000, o = c & 0xFFFFFF;
+    float sx = -dz * 0.7f, sz = dx * 0.7f;
+    ground(spill, &spillN, x + sx, z + sz, in); ground(spill, &spillN, x - sx, z - sz, in);
+    ground(spill, &spillN, x + dx * len, z + dz * len, o);
+}
+static void neonCat(float x, float y, float z) {
+    model(0, 0, 0);
+    box(x, y + 0.22f, z, 0.14f, 0.18f, 0.24f, RGB(190,100,40));
+    box(x, y + 0.48f, z + 0.2f, 0.14f, 0.12f, 0.11f, RGB(210,115,45));
+    for (int s = -1; s <= 1; s += 2) {
+        box(x + s * 0.09f, y + 0.64f, z + 0.2f, 0.035f, 0.05f, 0.03f, RGB(210,115,45));
+        flat(x + s * 0.06f - 0.025f, z + 0.312f, x + s * 0.06f + 0.025f, z + 0.34f, y + 0.51f, RGB(150,255,120));
+    }
+    box(x, y + 0.4f, z - 0.3f, 0.03f, 0.2f, 0.03f, RGB(190,100,40));
+}
+static void neonalley(void) {
+    static const unsigned neon[4] = {RGB(255,40,170), RGB(30,240,255), RGB(170,80,255), RGB(255,160,40)};
+    static const int X[5] = {19, 39, 61, 83, 103}, Z[5] = {19, 39, 63, 83, 103};
+    model(0, 0, 0);
+    for (int x = 14; x < 130; x += 4)                              /* dark wet paving */
+        for (int z = 14; z < 130; z += 4) { int v = rand() % 7; flat(x, z, x + 4, z + 4, 0, RGB(16 + v, 18 + v, 30 + v)); }
+    walls(RGB(24,22,40), 9);
+    for (int i = 0; i < 5; i++)
+        for (int j = 0; j < 5; j++) {
+            int x = X[i], z = Z[j];
+            if (i == 2 && j == 1) continue;                        /* spawn plaza */
+            unsigned n = neon[(i + j * 3) % 4], m = neon[(i + j * 3 + 1) % 4];
+            float h = 7 + rand() % 9;
+            prop(x, z, x + 14, z + 14, 0, h, RGB(30 + rand() % 14, 28, 46 + rand() % 14));
+            for (int f = 0; f < 4; f++) {
+                int alongX = f < 2;
+                float fx = alongX ? x : (f == 2 ? x - 0.06f : x + 14.06f), fz = alongX ? (f ? z + 14.06f : z - 0.06f) : z;
+                float dx = alongX ? 1 : 0, dz = 1 - dx;
+                float nx = alongX ? 0 : (f == 2 ? -1 : 1), nz = alongX ? (f ? 1 : -1) : 0;
+                unsigned col = f & 1 ? n : m;
+                #define SIGN(u0, u1, y0, y1, k) do { \
+                    float a_[3] = {fx + dx * (u0), y0, fz + dz * (u0)}, b_[3] = {fx + dx * (u1), y0, fz + dz * (u1)}, \
+                          c_[3] = {fx + dx * (u1), y1, fz + dz * (u1)}, d_[3] = {fx + dx * (u0), y1, fz + dz * (u0)}; \
+                    model(0, 0, 0); quad(a_, b_, c_, d_, k); } while (0)
+                SIGN(0.3f, 13.7f, 3.1f, 3.22f, col);                /* tube strip */
+                halo(fx + nx * 0.02f, fz + nz * 0.02f, fx + dx * 14 + nx * 0.02f, fz + dz * 14 + nz * 0.02f, 3.16f, 0.9f, (col & 0xFFFFFF) | 0x50000000);
+                float u = 2 + rand() % 7;                           /* shop sign with glyphs */
+                SIGN(u, u + 3.6f, 3.6f, 4.9f, shade(col, 0.3f));
+                fx += nx * 0.03f; fz += nz * 0.03f;
+                for (int g = 0; g < 4; g++) {
+                    float a = u + 0.3f + g * 0.8f;
+                    SIGN(a, a + 0.5f, 4.6f, 4.7f, col);
+                    SIGN(a + (rand() % 3) * 0.2f, a + (rand() % 3) * 0.2f + 0.1f, 3.85f, 4.6f, col);
+                    SIGN(a, a + 0.5f, 3.85f + (rand() % 3) * 0.25f, 3.95f + (rand() % 3) * 0.25f, col);
+                }
+                for (float wy = 5.8f; wy < h - 1; wy += 2.4f)        /* a few lit windows */
+                    for (float w = 1.2f; w < 12; w += 2.6f)
+                        if (rand() % 4 == 0) SIGN(w, w + 1.1f, wy, wy + 1.1f, rand() & 1 ? RGB(205,150,80) : RGB(60,150,170));
+                #undef SIGN
+                for (float a = u + 0.8f; a < u + 3; a += 1.8f)
+                    streakLight(fx + dx * a + nx * 0.1f, fz + dz * a + nz * 0.1f, nx, nz, 5.5f, col);
+            }
+            if ((i + j) % 2 == 0) glowPool(x - 3, z - 3, 4, (m & 0xFFFFFF) | 0x55000000);
+            if ((i * 3 + j) % 5 == 0) neonCat(x + 3, 0, z + 14.5f);
+        }
+    for (int i = 0; i < 4; i++) {                                  /* noodle stalls and crates in the plaza */
+        int x = i & 1 ? 77 : 58, z = i & 2 ? 56 : 40;
+        unsigned n = neon[i];
+        slab(x, z, x + 3, z + 2, 1.1f, RGB(55,35,50));
+        model(0, 0, 0); box(x + 1.5f, 2.5f, z + 1, 1.8f, 0.08f, 1.3f, shade(n, 0.55f));
+        flat(x - 0.3f, z - 0.3f, x + 3.3f, z + 2.3f, 2.41f, n);
+        box(x, 1.25f, z + 1, 0.05f, 1.25f, 0.05f, RGB(60,60,75)); box(x + 3, 1.25f, z + 1, 0.05f, 1.25f, 0.05f, RGB(60,60,75));
+        glowPool(x + 1.5f, z + 1, 4.5f, (n & 0xFFFFFF) | 0x60000000);
+    }
+    for (int i = 0; i < 12; i++)                                   /* cables with lanterns */
+        { float z = 42 + (i % 4) * 3, x = 62 + i * 1.1f; model(0, 0, 0); box(x, 5.5f - (i % 4) * 0.1f, z, 0.18f, 0.22f, 0.18f, RGB(255,90,60)); }
+    neonCat(59, 1.1f, 41); neonCat(70, 0, 56);
+    addChest(72, 0, 42); addChest(35, 0, 35); addChest(99, 0, 79); addChest(57, 0, 121);
+}
 static void litter(int lo, int hi, int n) {
     model(0, 0, 0);
     for (int i = 0; i < n; i++) {
@@ -1243,10 +1327,10 @@ static void load(int m, GLuint vbo) {
     minX = 0.5f; clubX = clubZ = -1000; srand(7);
     startX = m == 8 ? 60 : m == 4 ? piste(590) : (m == 1 || m > 4 ? 72 : 52); startZ = m == 0 ? 52 : (m == 1 ? 50 : (m == 2 ? 53 : (m == 3 ? 61 : (m == 4 ? 590 : 50))));
     if (m == 0) { minX = -13.5f; city(); } else if (m == 1) desert(); else if (m == 2) terminal(); else if (m == 3) nuketown(); else if (m == 4) resort();
-    else if (m == 5) rust(); else if (m == 6) highrise(); else if (m == 7) hijacked(); else if (m == 8) express(); else if (m == 9) mission(); else barrakett();
+    else if (m == 5) rust(); else if (m == 6) highrise(); else if (m == 7) hijacked(); else if (m == 8) express(); else if (m == 9) mission(); else if (m == 10) barrakett(); else neonalley();
     if (m != 4 && m != 7) litter(16, 128, 900);
     static const float bikes[11][2] = {{47,55},{66,52},{40,100},{44,76},{77,10},{60,44},{0,0},{0,0},{92,26},{74,40},{74,40}};
-    if ((m < 6 || m > 7) && m != 4) { addBike(bikes[m][0], bikes[m][1]); addBike(bikes[m][0] + (m == 4 ? -12 : 2), bikes[m][1]); }
+    if ((m < 6 || m > 7) && m != 4 && m != 11) { addBike(bikes[m][0], bikes[m][1]); addBike(bikes[m][0] + (m == 4 ? -12 : 2), bikes[m][1]); }
     toys(m);
     worldN = nv;
     memcpy(sbuf + nv, spill, spillN * sizeof(Vert)); nv += spillN;
@@ -1260,7 +1344,7 @@ static void load(int m, GLuint vbo) {
 static int blood;                       /* blood moon round */
 static void sky(float px, float pz) {
     static const float Y[4] = {-10, 12, 55, 160};
-    static const unsigned SKY[11][4] = {{RGB(255,150,110), RGB(240,90,150), RGB(95,45,135), RGB(30,18,70)},
+    static const unsigned SKY[12][4] = {{RGB(255,150,110), RGB(240,90,150), RGB(95,45,135), RGB(30,18,70)},
         {RGB(240,205,150), RGB(215,195,170), RGB(120,165,210), RGB(70,115,185)},
         {RGB(205,215,230), RGB(170,195,230), RGB(105,145,205), RGB(60,95,165)},
         {RGB(255,215,170), RGB(185,215,245), RGB(100,165,235), RGB(50,110,200)},
@@ -1270,7 +1354,8 @@ static void sky(float px, float pz) {
         {RGB(200,240,255), RGB(130,200,250), RGB(60,140,230), RGB(25,80,180)},
         {RGB(225,230,240), RGB(180,195,220), RGB(120,145,190), RGB(75,100,155)},
         {RGB(255,200,140), RGB(245,150,110), RGB(120,110,180), RGB(50,60,120)},
-        {RGB(255,225,170), RGB(215,200,180), RGB(120,170,220), RGB(60,110,190)}};
+        {RGB(255,225,170), RGB(215,200,180), RGB(120,170,220), RGB(60,110,190)},
+        {RGB(70,30,90), RGB(34,18,60), RGB(10,8,30), RGB(3,3,12)}};
     static const unsigned red[4] = {RGB(255,70,50), RGB(170,20,45), RGB(70,5,40), RGB(20,0,20)};
     const unsigned *C = blood ? red : SKY[map];
     model(px, pz, 0); oy = mapId == 4 ? snowY(px, pz) - 15 : 0;
@@ -1286,7 +1371,7 @@ static void sky(float px, float pz) {
     for (int i = 0; i < (map ? 0 : 70); i++)        /* stars */
         { float a = i * 2.4f, y = 90 + i * 37 % 60, q = 0.35f + (i % 3) * 0.15f, x = cosf(a) * 190, z = sinf(a) * 190;
           local(x - q, y, z, RGB(235,225,255)); local(x + q, y, z, RGB(235,225,255)); local(x, y + q * 2, z, RGB(235,225,255)); }
-    for (int i = 0; i < 14; i++) {                  /* soft streaked clouds */
+    for (int i = 0; i < (map == 11 ? 0 : 14); i++) {   /* soft streaked clouds */
         float a = i * 1.7f, y = 30 + i * 13 % 35, w = 0.13f + (i % 4) * 0.04f;
         float l[3] = {cosf(a - w) * 195, y, sinf(a - w) * 195}, t[3] = {cosf(a) * 195, y + 3.5f, sinf(a) * 195};
         float r[3] = {cosf(a + w) * 195, y, sinf(a + w) * 195}, d[3] = {cosf(a) * 195, y - 1.5f, sinf(a) * 195};
@@ -1715,7 +1800,7 @@ int main(void) {
     glFogi(GL_FOG_MODE, GL_EXP2);
     glFogf(GL_FOG_DENSITY, 0.011f);
     glFogfv(GL_FOG_COLOR, fog);
-    static const GLfloat fogs[11][4] = {{0.75f,0.32f,0.55f,1},{0.82f,0.72f,0.56f,1},{0.66f,0.73f,0.85f,1},{0.72f,0.82f,0.92f,1},{0.74f,0.83f,0.95f,1},{0.8f,0.55f,0.4f,1},{0.66f,0.73f,0.85f,1},{0.65f,0.83f,0.95f,1},{0.72f,0.75f,0.82f,1},{0.85f,0.6f,0.48f,1},{0.82f,0.75f,0.62f,1}};
+    static const GLfloat fogs[12][4] = {{0.75f,0.32f,0.55f,1},{0.82f,0.72f,0.56f,1},{0.66f,0.73f,0.85f,1},{0.72f,0.82f,0.92f,1},{0.74f,0.83f,0.95f,1},{0.8f,0.55f,0.4f,1},{0.66f,0.73f,0.85f,1},{0.65f,0.83f,0.95f,1},{0.72f,0.75f,0.82f,1},{0.85f,0.6f,0.48f,1},{0.82f,0.75f,0.62f,1},{0.09f,0.05f,0.16f,1}};
 
     float px = 52, pz = 52, py = 0, vy = 0, yaw = 0, pitch = 0, health, hurt, cool, reload;
     float spawnT, recoil = 0, marker = 0, bob = 0;
@@ -1764,8 +1849,8 @@ int main(void) {
         int alive = 0;
 
         if (menu) {
-            int step = (hit & (SCE_CTRL_RIGHT | SCE_CTRL_DOWN)) ? 1 : (hit & (SCE_CTRL_LEFT | SCE_CTRL_UP)) ? 10 : 0;
-            if (step) { pick = (pick + step) % 11; load(pick, vbo); restart = 1; play(S_CLICK); }
+            int step = (hit & (SCE_CTRL_RIGHT | SCE_CTRL_DOWN)) ? 1 : (hit & (SCE_CTRL_LEFT | SCE_CTRL_UP)) ? 11 : 0;
+            if (step) { pick = (pick + step) % 12; load(pick, vbo); restart = 1; play(S_CLICK); }
             if (hit & (SCE_CTRL_CROSS | SCE_CTRL_START)) { menu = 0; restart = 1; }
             music = engVol = 0;
         } else if (dead) {
@@ -2209,7 +2294,7 @@ int main(void) {
         int fpv = (drive >= 0 && (carFP || isBike[drive])) || (riding && gear == 3);
         { static const GLfloat redFog[4] = {0.45f, 0.04f, 0.1f, 1};
           glFogfv(GL_FOG_COLOR, blood ? redFog : fogs[map]); }
-        glFogf(GL_FOG_DENSITY, map ? 0.006f : 0.011f);
+        glFogf(GL_FOG_DENSITY, map == 11 ? 0.02f : (map ? 0.006f : 0.011f));
         float cx0 = map ? 72 : 52, cz0 = map ? 72 : 52, orbit = clockT * 0.15f;
         if (menu) gluLookAt(cx0 + sinf(orbit) * 55, 34, cz0 + cosf(orbit) * 55, cx0, 2, cz0, 0, 1, 0);
         else if (fly == 2) gluLookAt(px - sinf(yaw) * 30, py + 11, pz - cosf(yaw) * 30, px, py + 2, pz, 0, 1, 0);
@@ -2348,6 +2433,14 @@ int main(void) {
             for (int i = 0; i < 34; i++) {
                 float x = -16 - i * 5, w = 1.5f + i * 0.22f + sinf(clockT * 3 + i * 2.1f) * 1.2f, z = pz + sinf(clockT + i) * 1.5f;
                 flat(x, z - w, x + 1.8f, z + w, 0.03f, RGBA(255, blood ? 40 : 150, 90, 130 - i * 2));
+            }
+        }
+        if (map == 11) {                             /* rain around the player */
+            float cx = menu ? 72 : px, cz = menu ? 72 : pz;
+            for (int i = 0; i < 220; i++) {
+                float x = cx + (i * 73 % 241) * 0.1f - 12, z = cz + (i * 151 % 239) * 0.1f - 12;
+                float y = 9 - fmodf(clockT * 11 + i * 0.37f, 9);
+                add(x, y, z, RGBA(150,190,255,0)); add(x + 0.012f, y, z, RGBA(150,190,255,0)); add(x, y + 0.6f, z, RGBA(150,190,255,110));
             }
         }
         particles(paused ? 0 : dt, yaw);
@@ -2602,7 +2695,7 @@ int main(void) {
             }
         }
         if (menu) {
-            static const char *names[11] = {"MIAMI", "DOME", "TERMINAL", "NUKETOWN", "SKI RESORT", "RUST", "HIGHRISE", "HIJACKED", "EXPRESS", "MISSION", "BARRAKETT"};
+            static const char *names[12] = {"MIAMI", "DOME", "TERMINAL", "NUKETOWN", "SKI RESORT", "RUST", "HIGHRISE", "HIJACKED", "EXPRESS", "MISSION", "BARRAKETT", "NEON ALLEY"};
             nv = hudAt;
             text(300, 60, 12, "VICE DEAD", RGB(255,60,150));
             text(358, 160, 5, "CHOOSE MAP", white);
