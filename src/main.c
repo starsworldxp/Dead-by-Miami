@@ -901,6 +901,7 @@ static Zombie zed[MAXZ];
 
 static int mannequin;
 static float dance;                     /* raises arms for clubbers */
+static int topless;
 static int sides = 20;                   /* fewer for distant zombies */
 /* Smooth-lit tapered tube from a to b. depth squashes the cross-section. */
 static void tube(float ax, float ay, float az, float ar, float bx, float by, float bz, float br,
