@@ -1045,6 +1045,7 @@ static void load(int m, GLuint vbo) {
     glBindBuffer(GL_ARRAY_BUFFER, 0);
     buf = dbuf; cap = 220000;
 }
+static int blood;                       /* blood moon round */
 static void sky(float px, float pz) {
     static const float Y[4] = {-10, 12, 55, 160};
     static const unsigned SKY[5][4] = {{RGB(255,150,110), RGB(240,90,150), RGB(95,45,135), RGB(30,18,70)},
@@ -1052,7 +1053,8 @@ static void sky(float px, float pz) {
         {RGB(205,215,230), RGB(170,195,230), RGB(105,145,205), RGB(60,95,165)},
         {RGB(255,215,170), RGB(185,215,245), RGB(100,165,235), RGB(50,110,200)},
         {RGB(220,235,250), RGB(160,200,245), RGB(80,140,225), RGB(35,85,185)}};
-    const unsigned *C = SKY[map];
+    static const unsigned red[4] = {RGB(255,70,50), RGB(170,20,45), RGB(70,5,40), RGB(20,0,20)};
+    const unsigned *C = blood ? red : SKY[map];
     model(px, pz, 0);
     for (int i = 0; i < 16; i++)
         for (int k = 0; k < 3; k++) {
@@ -1169,7 +1171,7 @@ static void number(float x, float y, float s, int v, unsigned c) {
     text(x, y, s, t + i, c);
 }
 
-typedef struct { float x, z, yaw, t, hit, atk, die, y; int hp; float tx, tz; int kind; /* 0 walker 1 runner 2 brute */ } Zombie;
+typedef struct { float x, z, yaw, t, hit, atk, die, y; int hp; float tx, tz; int kind, counted; /* kind: 0 walker 1 runner 2 brute */ } Zombie;
 static Zombie zed[MAXZ];
 
 static int mannequin;
@@ -1375,9 +1377,34 @@ static void clubbers(float t, float d2) {
     }
     dance = 0;
 }
+static struct { float x, y, z, vx, vy, vz, life, size, grav; unsigned c; } part[700];
+static int partNext;
+static float frand(float a) { return (rand() % 2001 - 1000) * 0.001f * a; }
+static void emit(float x, float y, float z, int n, float spd, unsigned c, float grav, float life, float size) {
+    while (n--) {
+        int i = partNext = (partNext + 1) % 700;
+        part[i].x = x; part[i].y = y; part[i].z = z;
+        part[i].vx = frand(spd); part[i].vy = frand(spd); part[i].vz = frand(spd);
+        part[i].life = life * (0.7f + frand(0.3f)); part[i].size = size; part[i].grav = grav; part[i].c = c;
+    }
+}
+static void particles(float dt, float camYaw) {          /* update and draw as glowing quads */
+    float rx = -cosf(camYaw), rz = sinf(camYaw);
+    model(0, 0, 0);
+    for (int i = 0; i < 700; i++) {
+        if (part[i].life <= 0) continue;
+        part[i].life -= dt; part[i].vy -= part[i].grav * dt;
+        part[i].x += part[i].vx * dt; part[i].y += part[i].vy * dt; part[i].z += part[i].vz * dt;
+        float k = part[i].size, x = part[i].x, y = part[i].y, z = part[i].z;
+        unsigned c = (part[i].c & 0xFFFFFF) | (unsigned)(255 * fminf(1, fmaxf(0, part[i].life * 2))) << 24;
+        float a[3] = {x - rx * k, y, z - rz * k}, b[3] = {x, y - k, z}, d[3] = {x + rx * k, y, z + rz * k}, e[3] = {x, y + k, z};
+        quad(a, b, d, e, c);
+    }
+}
 static float boom, boomX, boomY, boomZ, boomR;
 static int explode(float x, float y, float z, float r, int power) {   /* returns points */
     int points = 0;
+    emit(x, y + 0.5f, z, 60, 11, RGB(255,170,50), 9, 0.9f, 0.14f);
     boom = 0.45f; boomX = x; boomY = y; boomZ = z; boomR = r / 5;
     for (int i = 0; i < MAXZ; i++) {
         Zombie *e = &zed[i];
@@ -1456,7 +1483,7 @@ int main(void) {
     float shield = 0, gx3 = 0, gy3 = 0, gz3 = 0, vx3 = 0, vy3 = 0, vz3 = 0, fuse = 0;
     float ride = 0; int up = 0, at = -1;
     int fly = 0; float hx = -7, hy = 0, hz = 60, hyaw = 0, rotor = 0, bombT = 0;
-    int pn = 0, gear = 1, riding = 0, chair = 0; float svx = 0, svz = 0, svy = 0, spin = 0;
+    int pn = 0, gear = 1, riding = 0, chair = 0; int streak = 0, strikes = 0; float strikeT = 0, banner = 0, showT = 0; float svx = 0, svz = 0, svy = 0, spin = 0;
     int meds = 1, nades = 2, near = -1, lastWave = 1;
     GLuint vbo;
     glGenBuffers(1, &vbo);
@@ -1485,6 +1512,7 @@ int main(void) {
                 plane[i].x = plane[i].hx; plane[i].z = plane[i].hz; plane[i].h = PI / 2; plane[i].y = plane[i].v = 0;
                 stampPlane(i, 1);
             }
+            streak = strikes = blood = 0; banner = 0; memset(part, 0, sizeof(part));
             riding = chair = 0; svx = svz = svy = 0;
             if (map == 4) { yaw = PI; pitch = 0; }
             fly = 0; hy = 0; hyaw = 0; ride = 0; shield = 0;
@@ -1546,6 +1574,26 @@ int main(void) {
             if (ride <= 0 && !fly && !riding && !chair && (hit & SCE_CTRL_CROSS) && py <= under(px, pz) + 0.01f) vy = 4.5f;
             vy -= 13 * dt; py += vy * dt;
             if (py <= under(px, pz)) { py = under(px, pz); vy = 0; }
+            banner -= dt;
+            if (strikes > 0 && (strikeT -= dt) <= 0) {          /* airstrike walks forward */
+                float d = 8 + (7 - strikes) * 3.5f, x = px + fx * d + frand(3), z = pz + fz * d + frand(3);
+                score += explode(x, floorAt(x, z) < 50 ? floorAt(x, z) + 0.3f : 0.3f, z, 6, 40);
+                play(S_BOOM); strikes--; strikeT = 0.2f;
+            }
+
+            /* weather, snow spray and fireworks */
+            if (map == 4) {
+                for (int i = 0; i < 3; i++) emit(px + frand(18), py + 5 + frand(3), pz + frand(18), 1, 0.6f, RGB(230,240,255), 0.5f, 3, 0.025f);
+                if (riding && fabsf(svx) + fabsf(svz) > 5 && py < snowY(px, pz) + 0.2f)
+                    emit(px - sinf(yaw) * 1.2f, py + 0.2f, pz - cosf(yaw) * 1.2f, 4, 2.5f, RGB(210,230,255), 6, 0.5f, 0.07f);
+            }
+            if (map == 0 && (showT -= dt) <= 0) {
+                static const unsigned fw[4] = {RGB(255,60,170), RGB(60,230,255), RGB(255,210,70), RGB(150,255,120)};
+                emit(px + frand(55), 32 + frand(8), pz + frand(55), 70, 9, fw[rand() % 4], 3, 1.6f, 0.3f);
+                showT = 1.6f + frand(0.8f);
+            }
+            blood = map != 4 && wave % 5 == 0;           /* every 5th round */
+
             /* snow gear and chairlift */
             if (map == 4) {
                 if (hit & SCE_CTRL_TRIANGLE) { gear = gear % 3 + 1; hit &= ~SCE_CTRL_TRIANGLE; play(S_CLICK); }
@@ -1777,6 +1825,10 @@ int main(void) {
                         reach = t; best = e; head = y > (e->kind == 2 ? 1.95f : 1.6f);
                     }
                 }
+                {   unsigned tc = gun == 3 ? RGB(80,255,120) : RGB(255,210,110);       /* tracer and sparks */
+                    for (float d = 2.5f; d < reach; d += 2.5f) emit(px + dx*d, 1.62f + py + dy*d, pz + dz*d, 1, 0, tc, 0, 0.07f, 0.035f);
+                    if (reach < 59) emit(px + dx*reach, 1.7f + py + dy*reach, pz + dz*reach, 8, 3, tc, 8, 0.3f, 0.045f);
+                }
                 if (gun >= 3) {              /* RPG: big blast, ray gun: small splash */
                     float d = fmaxf(0, reach - 0.3f);
                     score += explode(px + dx * d, 1.7f + py + dy * d, pz + dz * d, gun == 4 ? 6 : 2, gun == 4 ? 30 : 3);
@@ -1795,6 +1847,12 @@ int main(void) {
             for (int i = 0; i < MAXZ; i++) {
                 Zombie *e = &zed[i];
                 if (e->hp <= 0) {
+                    if (!e->counted && e->die > 0) {           /* neon burst on a kill */
+                        static const unsigned neon[3] = {RGB(255,50,170), RGB(40,230,255), RGB(180,90,255)};
+                        e->counted = 1; streak++;
+                        emit(e->x, e->y + 1.2f, e->z, 28, 4, neon[i % 3], 6, 0.8f, 0.07f);
+                        if (streak == 10) { streak = 0; strikes = 7; strikeT = 0.8f; banner = 2.5f; play(S_DING); }
+                    }
                     e->die -= dt;
                     if (e->die > 0) continue;
                     if (left > 0 && spawnT <= 0) {
@@ -1802,7 +1860,7 @@ int main(void) {
                         float d = (x - px) * (x - px) + (z - pz) * (z - pz);
                         probe = 0;
                         if (floorAt(x, z) == 0 && flow[(int)x][(int)z] && d > (map ? 196 : 400) && d < 2500) {
-                            e->x = x; e->z = z; e->y = 0; e->kind = wave > 4 && rand() % 8 == 0 ? 2 : (wave > 2 && rand() % 4 == 0 ? 1 : 0);
+                            e->counted = 0; e->x = x; e->z = z; e->y = 0; e->kind = wave > 4 && rand() % 8 == 0 ? 2 : (wave > 2 && rand() % 4 == 0 ? 1 : 0);
                             e->hp = e->kind == 2 ? 3 * (4 + wave) : (e->kind == 1 ? 2 + wave / 2 : 4 + wave);
                             e->tx = px; e->tz = pz; e->hit = 0; e->atk = 0.5f;
                             e->t = rand() % 100; left--; spawnT = 0.5f;
@@ -1855,7 +1913,7 @@ int main(void) {
                           * (e->kind == 1 ? 1.45f : (e->kind == 2 ? 0.75f : 1));
                 if (dist * dist > 1.4f) walk(&e->x, &e->z, e->y, sinf(e->yaw) * s, cosf(e->yaw) * s);
                 else if (drive < 0 && !fly && fabsf(py - e->y) < 1 && e->atk <= 0) {
-                    { float bite = e->kind == 2 ? 30 : 14, soak = fminf(shield, bite); shield -= soak; health -= bite - soak; }
+                    { float bite = e->kind == 2 ? 30 : 14, soak = fminf(shield, bite); shield -= soak; health -= bite - soak; streak = 0; }
                     hurt = 4; e->atk = 0.9f;
                     hitX = e->x; hitZ = e->z; hitT = 1.2f; play(S_HURT);
                 }
@@ -1875,16 +1933,6 @@ int main(void) {
                 music = inside ? 1 : nearby * nearby * 0.9f;
                 tone = inside ? 1 : 0.02f + 0.2f * nearby * nearby;
             }
-            static float humT;
-            if ((humT -= dt) <= 0) {                 /* unopened chests chime nearby */
-                float best = 144;
-                for (int i = 0; i < chestN; i++) {
-                    float dx = chest[i].x - px, dz = chest[i].z - pz;
-                    if (!chest[i].open) best = fminf(best, dx * dx + dz * dz);
-                }
-                if (best < 144) playv(S_DING, 0.25f * (1 - best / 144));
-                humT = 1.6f;
-            }
             if (health <= 0) dead = 1;
         }
         recoil = fmaxf(0, recoil - dt * 9); marker -= dt;
@@ -1900,12 +1948,13 @@ int main(void) {
         glMatrixMode(GL_MODELVIEW); glLoadIdentity();
         float ey = 1.7f + py + sinf(bob) * 0.04f;
         float lookX = sinf(yaw) * cosf(pitch), lookY = sinf(pitch), lookZ = cosf(yaw) * cosf(pitch);
-        glFogfv(GL_FOG_COLOR, fogs[map]);
+        { static const GLfloat redFog[4] = {0.45f, 0.04f, 0.1f, 1};
+          glFogfv(GL_FOG_COLOR, blood ? redFog : fogs[map]); }
         glFogf(GL_FOG_DENSITY, map ? 0.006f : 0.011f);
         float cx0 = map ? 72 : 52, cz0 = map ? 72 : 52, orbit = clockT * 0.15f;
         if (menu) gluLookAt(cx0 + sinf(orbit) * 55, 34, cz0 + cosf(orbit) * 55, cx0, 2, cz0, 0, 1, 0);
         else if (fly == 2) gluLookAt(px - sinf(yaw) * 30, py + 11, pz - cosf(yaw) * 30, px, py + 2, pz, 0, 1, 0);
-        else if (riding || chair) gluLookAt(px - sinf(yaw) * 6, py + 3.2f, pz - cosf(yaw) * 6, px + sinf(yaw) * 3, py + 0.8f, pz + cosf(yaw) * 3, 0, 1, 0);
+        else if ((riding && gear != 3) || chair) gluLookAt(px - sinf(yaw) * 6, py + 3.2f, pz - cosf(yaw) * 6, px + sinf(yaw) * 3, py + 0.8f, pz + cosf(yaw) * 3, 0, 1, 0);
         else if (fly) gluLookAt(px - sinf(yaw) * 11, py + 5.5f, pz - cosf(yaw) * 11, px, py + 1.2f, pz, 0, 1, 0);
         else if (drive >= 0) gluLookAt(px - sinf(yaw) * 7, 3.6f, pz - cosf(yaw) * 7, px + sinf(yaw) * 3, 1, pz + cosf(yaw) * 3, 0, 1, 0);
         else gluLookAt(px, ey, pz, px + lookX, ey + lookY, pz + lookZ, 0, 1, 0);
@@ -1946,7 +1995,7 @@ int main(void) {
                 box(0, 0.35f, 0, 0.6f, 0.08f, 0.35f, RGB(230,60,60)); box(0, 0.75f, -0.35f, 0.6f, 0.35f, 0.06f, RGB(230,60,60));
                 box(0, 2.1f, 0, 0.05f, 1.4f, 0.05f, RGB(70,75,90));
             }
-            if (riding) {
+            if (riding && gear != 3) {
                 model(px, pz, yaw + spin); oy = py;
                 if (gear == 1) for (int s = -1; s <= 1; s += 2) box(s * 0.18f, 0.05f, 0.1f, 0.08f, 0.03f, 1.0f, RGB(255,60,120));
                 else if (gear == 2) box(0, 0.05f, 0, 0.24f, 0.04f, 0.85f, RGB(40,220,210));
@@ -2014,6 +2063,14 @@ int main(void) {
             float a = fmaxf(0, sinf(clockT * 2.5f + i * 1.9f));
             flat(x, z, x + 0.25f, z + 1.3f, 0.02f, RGBA(255,200,130, a * 170));
         }
+        if (map == 0) {                              /* sunset path across the ocean */
+            model(0, 0, 0);
+            for (int i = 0; i < 34; i++) {
+                float x = -16 - i * 5, w = 1.5f + i * 0.22f + sinf(clockT * 3 + i * 2.1f) * 1.2f, z = pz + sinf(clockT + i) * 1.5f;
+                flat(x, z - w, x + 1.8f, z + w, 0.03f, RGBA(255, blood ? 40 : 150, 90, 130 - i * 2));
+            }
+        }
+        particles(paused ? 0 : dt, yaw);
         int fxN = nv - fxAt;
 
         glDisable(GL_BLEND);
@@ -2127,6 +2184,27 @@ int main(void) {
             box(gx, gy + 0.012f, muzzle, 0.01f, 0.01f, 0.01f, RGB(255,230,180));
         }
         if (!menu && drive < 0 && !fly && map != 4) draw(dbuf, gunAt, nv - gunAt);
+        if (!menu && riding && gear == 3) {          /* snowmobile cockpit */
+            int sledAt = nv;
+            model(0, 0, 0);
+            float turn = lx * 0.07f, shake = sinf(clockT * 40) * 0.004f * fminf(1, (fabsf(svx) + fabsf(svz)) / 8);
+            unsigned red = RGB(225,35,50), black = RGB(30,30,40), steel = RGB(170,175,190);
+            box(0, -0.72f + shake, -1.45f, 0.42f, 0.14f, 0.55f, red);
+            box(0, -0.575f + shake, -1.45f, 0.07f, 0.008f, 0.55f, RGB(245,245,250));
+            box(0, -0.55f + shake, -0.95f, 0.3f, 0.1f, 0.08f, black);
+            box(0, -0.43f + shake, -0.92f, 0.09f, 0.035f, 0.03f, RGB(60,240,220));
+            box(0, -0.46f, -0.72f, 0.04f, 0.1f, 0.04f, black);
+            for (int k = -1; k <= 1; k += 2) {
+                float y = -0.36f + k * turn, z = -0.72f + k * turn;
+                box(k * 0.18f, y + shake, z, 0.15f, 0.018f, 0.018f, steel);
+                box(k * 0.36f, y + shake, z, 0.08f, 0.032f, 0.032f, black);
+                box(k * 0.37f, y - 0.01f, z + 0.03f, 0.055f, 0.045f, 0.055f, RGB(255,140,40));
+                box(k * 0.45f, y - 0.11f, z + 0.14f, 0.07f, 0.07f, 0.12f, RGB(45,60,110));
+                box(k * 0.34f, -0.43f + shake, -1.05f, 0.015f, 0.14f, 0.015f, black);
+            }
+            glEnable(GL_DEPTH_TEST);
+            draw(dbuf, sledAt, nv - sledAt);
+        }
 
         /* HUD */
         glMatrixMode(GL_PROJECTION); glLoadIdentity();
@@ -2135,6 +2213,18 @@ int main(void) {
         glDisable(GL_DEPTH_TEST);
         glEnable(GL_BLEND); glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
         int hudAt = nv;
+        for (int k = 0; k < 4; k++) {               /* cinematic vignette */
+            float c[4][2] = {{0,0},{960,0},{960,544},{0,544}}, in[4][2] = {{130,90},{830,90},{830,454},{130,454}};
+            int j = (k + 1) % 4;
+            unsigned edge = blood ? RGBA(90,0,10,150) : RGBA(12,0,30,120), clear = edge & 0xFFFFFF;
+            add(c[k][0], c[k][1], 0, edge); add(c[j][0], c[j][1], 0, edge); add(in[j][0], in[j][1], 0, clear);
+            add(c[k][0], c[k][1], 0, edge); add(in[j][0], in[j][1], 0, clear); add(in[k][0], in[k][1], 0, clear);
+        }
+        if (!menu && !dead) {
+            if (banner > 0) text(312, 190, 10, "AIRSTRIKE", RGB(255,200,50));
+            if (blood && spawnT > 0) text(284, 200, 10, "BLOOD MOON", RGB(255,40,60));
+            if (riding && gear == 3) number(450, 440, 8, (int)(sqrtf(svx*svx + svz*svz) * 3.6f), RGB(60,240,220));
+        }
         unsigned white = RGB(255,255,255), cross = marker > 0 ? RGB(255,60,60) : white;
         if (!aim || marker > 0) {
             rect(466, 271, 9, 2, cross); rect(485, 271, 9, 2, cross);
@@ -2181,7 +2271,7 @@ int main(void) {
         text(790, 440, 4, skin == 0 ? "STANDARD" : (skin == 1 ? "GOLD" : "DIAMOND"), white);
         if (reload > 0) text(430, 320, 5, "RELOAD", white);
         text(410, 18, 5, "ROUND", RGB(255,60,170));
-        number(500, 18, 5, wave, white);
+        number(528, 18, 5, wave, white);
         number(840, 18, 5, score, RGB(255,220,100));
         number(175, 18, 3, (int)(fps + 0.5f), RGB(120,255,120));      /* frame rate */
         rect(14, 14, 144, 144, RGBA(10,5,30,150));              /* minimap */
@@ -2207,7 +2297,7 @@ int main(void) {
             }
         }
         if (!menu && !dead && !paused && map != 4 && spawnT > 1.5f) {
-            text(352, 120, 9, "ROUND", RGB(255,60,170)); number(568, 120, 9, wave, white);
+            text(352, 120, 9, "ROUND", RGB(255,60,170)); number(550, 120, 9, wave, white);
         }
         if (dead) {
             rect(0, 0, 960, 544, RGBA(40,0,30,170));
