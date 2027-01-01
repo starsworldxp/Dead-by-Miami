@@ -44,6 +44,9 @@ static void roof(int x0, int z0, int x1, int z1, float h) {
     for (int i = x0; i < x1; i++)
         for (int j = z0; j < z1; j++) roofH[i][j] = h;
 }
+static unsigned char tramp[G][G];   /* springy mats, foam and slides: src/park.h */
+static struct { unsigned char ax, az, al, bx, bz, bl; } hop_[40]; static int hopN;      /* places the dead can leap between: from a to b */
+static void addHop(int ax, int az, int al, int bx, int bz, int bl) { if (hopN < 40) { hop_[hopN].ax = ax; hop_[hopN].az = az; hop_[hopN].al = al; hop_[hopN].bx = bx; hop_[hopN].bz = bz; hop_[hopN++].bl = bl; } }
 static float upB[G][G];             /* top of whatever stands on the upper floor */
 static unsigned char hole[G][G], pane[G][G];      /* stairwells; windows you can shoot through (1 lower, 2 upper) */
 static struct { float x, y, z, r; unsigned c; } roomL[160];   /* ceiling lights, for the light baker */
@@ -159,7 +162,7 @@ static void makeSounds(void) {
             snd[k][i] = (short)(fmaxf(-1, fminf(1, v[k])) * 22000);
     }
 }
-static volatile int fsong = -1;
+static int map; static volatile int fsong = -1;
 /* Four original festival tracks, synthesized sample by sample. 0 braindance, 1 bumpy bassline, 2 techno, 3 house */
 #define SINE(x) sinf(2 * PI * (x))
 static float songSample(int k, unsigned n) {
@@ -301,7 +304,7 @@ static int audioThread(SceSize args, void *argp) {
             int mp = beatAt; lp += ((track ? alt[track - 1][mp % (BEAT * 8)] : mus[mp]) - lp) * tone; beatAt = (mp + 1) % (BEAT * BEATS);
             mix += lp * music;
             static unsigned sn;
-            if (fsong >= 0) mix += songSample(fsong, sn++) * 25000;
+            if (fsong >= 0) mix += songSample(fsong, sn++) * (map == 1 ? 10000 : 25000);
             static float ph, hz = 45, ev;
             hz += (engHz - hz) * 0.0008f; ev += (engVol - ev) * 0.001f;
             ph += hz / 48000; if (ph >= 2) ph -= 2;
@@ -1280,41 +1283,6 @@ static void room(unsigned floor_, unsigned wall, int planks, float amb) {   /* 6
     flat(40, 40, 104, 104, 10, shade(wall, 0.3f));
     for (int z = 46; z < 104; z += 10) block3(40, z, 104, z + 0.4f, 9.3f, 10, RGB(45,45,55));
 }
-static void trampolinePark(void) {
-    static const unsigned pad[2] = {RGB(30,95,200), RGB(235,120,30)};
-    lampN = 0;
-    for (int i = 0; i < 9; i++) light(52 + (i % 3) * 20, 52 + (i / 3) * 20, 17, i == 4 ? RGB(255,240,220) : RGB(170,160,145));
-    light(40, 72, 14, RGB(30,120,200)); light(104, 72, 14, RGB(200,40,130));
-    room(RGB(75,78,92), RGB(62,66,90), 0, 0.45f);
-    for (int i = 0; i < 5; i++)
-        for (int j = 0; j < 4; j++) {
-            float x = 52 + i * 8, z = 58 + j * 8;
-            solid(x, z, x + 8, z + 8, 0.35f);
-            block3(x, z, x + 8, z + 8, 0, 0.3f, pad[(i + j) & 1]);                  /* padded frame */
-            model(0, 0, 0);
-            flat(x + 0.9f, z + 0.9f, x + 7.1f, z + 7.1f, 0.32f, lit(RGB(38,40,48), x + 4, z + 4, 0.6f));   /* mat */
-            flat(x + 3.2f, z + 3.9f, x + 4.8f, z + 4.1f, 0.33f, RGB(200,205,215));
-            flat(x + 3.9f, z + 3.2f, x + 4.1f, z + 4.8f, 0.331f, RGB(200,205,215));
-        }
-    for (int k = 0; k <= 8; k++) for (int e = 0; e < 2; e++) {                      /* safety net */
-        float x = e ? 92.3f : 51.7f, z = 58 + k * 4;
-        model(0, 0, 0); tube(x, 0, z, 0.09f, x, 3, z, 0.09f, 1, RGB(190,195,205));
-        if (k < 8) for (float y = 1; y <= 3; y += 0.5f) tube(x, y, z, y == 3 ? 0.06f : 0.012f, x, y, z + 4, y == 3 ? 0.06f : 0.012f, 1, y == 3 ? RGB(60,200,255) : RGB(110,115,135));
-    }
-    model(0, 0, 0);
-    for (int i = 0; i < 260; i++) {                                                 /* foam pit */
-        float x = 43 + rand() % 120 * 0.1f, z = 91 + rand() % 110 * 0.1f, y = 0.2f + rand() % 4 * 0.12f;
-        model(x, z, rand() % 63 * 0.1f); box(0, y, 0, 0.32f, 0.22f, 0.32f, i % 3 == 0 ? RGB(40,110,190) : i % 3 == 1 ? RGB(200,70,140) : RGB(225,180,50));
-    }
-    block3(42.4f, 90, 56, 90.5f, 0, 0.7f, RGB(30,95,200)); block3(55.5f, 90, 56, 103, 0, 0.7f, RGB(30,95,200));
-    for (int i = 0; i < 9; i++) { float x = 52 + (i % 3) * 20, z = 52 + (i / 3) * 20;   /* high bay lamps */
-        model(0, 0, 0); tube(x, 10, z, 0.04f, x, 8.4f, z, 0.04f, 1, RGB(30,30,35)); tube(x, 8.4f, z, 0.25f, x, 7.8f, z, 0.9f, 1, RGB(60,65,75));
-        flat(x - 0.65f, z - 0.65f, x + 0.65f, z + 0.65f, 7.82f, RGB(255,248,225)); }
-    halo(40.05f, 40, 40.05f, 104, 4, 1.6f, RGBA(40,190,255,110)); halo(103.95f, 40, 103.95f, 104, 4, 1.6f, RGBA(255,50,160,110));
-    block3(40, 40, 40.15f, 104, 3.9f, 4.1f, RGB(150,235,255)); block3(103.85f, 40, 104, 104, 3.9f, 4.1f, RGB(255,150,210));
-    block3(70, 40, 74, 40.2f, 0, 3.4f, RGB(25,25,30)); block3(70.7f, 40.1f, 73.3f, 40.3f, 3.7f, 4.4f, RGB(60,240,130));
-    addChest(72, 0.35f, 74); addChest(46, 0, 46); addChest(98, 0, 98);
-}
 static void catMap(void) {                               /* a giant's living room at night */
     lampN = 0;
     light(46, 46, 26, RGB(255,170,80)); light(98, 46, 22, RGB(230,150,90)); light(72, 101, 28, RGB(255,110,40));
@@ -1802,6 +1770,8 @@ static void addLava(float x0, float z0, float x1, float z1) {
         }
     glowPool((x0 + x1) / 2, (z0 + z1) / 2, fminf(9, fmaxf(x1 - x0, z1 - z0) * 0.6f + 1.5f), RGBA(255,90,20,80));
 }
+static float frand(float a);
+#include "park.h"
 static int onLava(float x, float z) {
     for (int i = 0; i < lavaN; i++)
         if (x > lava[i][0] && x < lava[i][2] && z > lava[i][1] && z < lava[i][3]) return 1;
@@ -3995,7 +3965,7 @@ static void dressMap(int m);
 #endif
 static void load(int m, GLuint vbo) {
     loadN++; loadedMap = m; unsigned t0 = msNow();
-    map = mapId = m; memset(height, 0, sizeof(height)); memset(wallC, 0, sizeof(wallC)); memset(roofH, 0, sizeof(roofH)); memset(upB, 0, sizeof(upB)); memset(hole, 0, sizeof(hole)); memset(pane, 0, sizeof(pane)); roomN = 0; probe = 0;
+    map = mapId = m; memset(height, 0, sizeof(height)); memset(wallC, 0, sizeof(wallC)); memset(roofH, 0, sizeof(roofH)); memset(upB, 0, sizeof(upB)); memset(hole, 0, sizeof(hole)); memset(pane, 0, sizeof(pane)); memset(tramp, 0, sizeof(tramp)); hopN = 0; roomN = 0; probe = 0;
     buf = sbuf; cap = PRE_ROOM; nv = shadN = spillN = chestN = liftN = carN = planeN = 0; memset(isBike, 0, sizeof(isBike));
     forgeX = -100; glowN = 0; lavaN = 0; ownStart = 0; trainX = -999; minX = 0.5f; lampN = 0; clubX = clubZ = -1000; srand(7);
     startX = 52; startZ = 52;   /* Miami only */
@@ -4020,7 +3990,7 @@ static void load(int m, GLuint vbo) {
     else neonalley();
     if (m == 8) car(70, 54, RGB(235,45,60));
     if (m && !ownStart) { startX = 72; startZ = 52; while (startZ < 120 && height[(int)startX][(int)startZ] > 0.5f) startZ++; }
-    static const float bikes[8][2] = {{47,55},{66,52},{40,100},{44,76},{77,10},{60,44},{0,0},{0,0}};
+    static const float bikes[8][2] = {{47,55},{64,46},{40,100},{44,76},{77,10},{60,44},{0,0},{0,0}};
     if (m == 14) { addBike(64, 40); addBike(67, 40); }
     if (m == 0 || m == 1 || m == 3) { addBike(bikes[m][0], bikes[m][1]); addBike(bikes[m][0] + (m == 4 ? -12 : 2), bikes[m][1]); }
     for (int i = 0; i < carN; i++) if (isBike[i]) { probe = 0; bikeY[i] = height[(int)cars[i].x][(int)cars[i].z]; if (bikeY[i] > 0.6f && map != 14) bikeY[i] = 0; bikeRescue(i); }
@@ -4146,6 +4116,8 @@ static void pathStep(int budget) {
     if (!pathTo) return;
     while (pathHead < pathTail && budget-- > 0) {
         int l = pathQ[pathHead] & 1, c = pathQ[pathHead++] / 2, x = c / G, z = c % G, n = pathTo[l][x][z] + 1; float h = floorL(x, z, l);
+        for (int k = 0; k < hopN; k++) if (hop_[k].bx == x && hop_[k].bz == z && hop_[k].bl == l && !pathTo[hop_[k].al][hop_[k].ax][hop_[k].az]) {
+            pathTo[hop_[k].al][hop_[k].ax][hop_[k].az] = n; pathQ[pathTail++] = (hop_[k].ax * G + hop_[k].az) * 2 + hop_[k].al; }
         for (int i = 0; i < 4; i++) {
             int a = x + d[i][0], b = z + d[i][1];
             if (a < 0 || b < 0 || a >= G || b >= G) continue;
@@ -4204,7 +4176,7 @@ static void number(float x, float y, float s, int v, unsigned c) {
     text(x, y, s, t + i, c);
 }
 
-typedef struct { float x, z, yaw, t, hit, atk, die, y; int hp; float tx, tz; int kind, counted; float lx, lz, check, strict; int stuck; float rise, leap, lvx, lvz; int bit; /* kind: 0 walker 1 runner 2 brute */ } Zombie;
+typedef struct { float x, z, yaw, t, hit, atk, die, y; int hp; float tx, tz; int kind, counted; float lx, lz, check, strict; int stuck; float rise, leap, lvx, lvz; int bit; float air, vy; /* kind: 0 walker 1 runner 2 brute */ } Zombie;
 static Zombie zed[MAXZ];
 
 static int mannequin;
@@ -4405,8 +4377,21 @@ static float zombiesUpdate(float px, float py, float pz, float dt, int frame, in
             if ((frame + i) % 5 == 0) emit(e->x, e->y + 0.1f, e->z, 3, 1.6f, RGB(70,54,46), 5, 0.6f, 0.07f);
             continue;
         }
+        if (e->air > 0) {                                                    /* between one trampoline and the next */
+            e->air -= dt; e->t += dt; e->hit -= dt; e->atk -= dt; e->x += e->lvx * dt; e->z += e->lvz * dt; e->y += e->vy * dt; e->vy -= 13 * dt; e->yaw = atan2f(e->lvx, e->lvz); e->lx = e->x; e->lz = e->z; e->check = 0;
+            if (e->air <= 0) { probe = e->y + 0.6f; float f = under(e->x, e->z); if (f < 50) e->y = f; if (tramp[(int)e->x][(int)e->z]) playl(tramp[(int)e->x][(int)e->z] & T_FOAM ? L_FOAM : L_BOING, 0.25f); }
+            continue;
+        }
+        if (hopN && e->x > 0) {
+            int cx = e->x, cz = e->z, cl = layerAt(e->x, e->z, e->y);
+            for (int k = 0; k < hopN; k++) if (cl == hop_[k].al && fabsf(hop_[k].ax + 0.5f - e->x) < 0.8f && fabsf(hop_[k].az + 0.5f - e->z) < 0.8f && flow[hop_[k].bl][hop_[k].bx][hop_[k].bz] && flow[hop_[k].al][hop_[k].ax][hop_[k].az] == flow[hop_[k].bl][hop_[k].bx][hop_[k].bz] + 1 && flow[cl][cx][cz] >= flow[hop_[k].al][hop_[k].ax][hop_[k].az]) {
+                float to = floorL(hop_[k].bx, hop_[k].bz, hop_[k].bl), top = fmaxf(to, e->y) + 1.2f, up = sqrtf(26 * (top - e->y)), T_ = up / 13 + sqrtf((top - to) / 6.5f);
+                e->air = T_; e->vy = up; e->lvx = (hop_[k].bx + 0.5f - e->x) / T_; e->lvz = (hop_[k].bz + 0.5f - e->z) / T_; e->strict = 0; e->stuck = 0; playl(L_BOING, 0.3f); break;
+            }
+            if (e->air > 0) continue;
+        }
         probe = e->y;
-        e->y += (under(e->x, e->z) - e->y) * fminf(1, dt * 12);
+        e->y += (under(e->x, e->z) - e->y) * fminf(1, dt * (tramp[(int)fmaxf(0, e->x)][(int)e->z] & T_FOAM ? 4 : 12));
         e->t += dt; e->hit -= dt; e->atk -= dt; e->strict -= dt;
         float tx = e->tx, tz = e->tz, dx = px - e->x, dz = pz - e->z;
         float dist = sqrtf(dx * dx + dz * dz) + 0.001f;
@@ -4466,6 +4451,7 @@ static float zombiesUpdate(float px, float py, float pz, float dt, int frame, in
         float v = roundSpeed(wave) * (0.82f + (i * 5 % 7) * 0.06f) * (e->kind == 1 ? 1.3f : (e->kind == 2 ? 0.85f : 1));
         v = fminf(v, 6.2f);
         if (lastOne) v = fmaxf(v, 3.4f);                     /* the straggler sprints */
+        if (map == 1 && e->x > 0 && (tramp[(int)e->x][(int)e->z] & T_FOAM) && e->y < -0.2f) v *= 0.55f;      /* wading through foam */
         float s = v * dt;
         if (e->strict > 0) s = fminf(s, reachT);
         if (map == 3 && e->leap > 0) {                       /* a cat in mid-pounce goes where it was aimed, so you can step aside */
@@ -4630,6 +4616,7 @@ static void drawMenu(int pick) {                       /* only seen if the pictu
 #ifndef BAKE
 #include "vita.h"
 #include "extras.h"
+#include "parkplay.h"
 #endif
 #ifndef BAKE
 int main(void) {
@@ -4725,7 +4712,7 @@ int main(void) {
             memset(drop, 0, sizeof(drop)); heat = vice = 0; dropsLeft = 3; deadeye = cash = sayLeft = crateT = 0; calm = 0; crateMove(); knifeT = 0; kills = 0; showWave = 4.5f; if (fighting() && !menu) playl(L_START, 1);
             if (map == 99) { yaw = PI; pitch = 0; }
             fly = 0; hy = 0; hyaw = 0; ride = 0; shield = 0;
-            hx = map == 0 ? -7 : -999; hz = map == 0 ? 60 : (map == 1 ? 94 : 103); meds = 1; nades = 2; fuse = boom = 0; py = 0; lastWave = 1;
+            hx = map == 0 ? -7 : -999; hz = map == 0 ? 60 : (map == 1 ? 94 : 103); meds = 1; nades = 2; fuse = boom = 0; py = 0; lastWave = 1; parkReset();
             mags[0] = 30; res[0] = 150; mags[5] = 12; res[5] = 84; mags[1] = 40; res[1] = 240; mags[2] = 100; res[2] = 300; mags[3] = 20; res[3] = 80; mags[4] = 1; res[4] = 6;
             gun = own[0] ? 0 : 5; paused = 0; hitT = 0; wave = 1; left = map == 6 || map == 9 ? 0 : roundSize(1); score = fighting() ? 500 : 0; dead = restart = 0;
             pathfind(px, py, pz); pinReset();
@@ -4751,7 +4738,8 @@ int main(void) {
         if (!menu && !paused && map == 9 && (hit & (SCE_CTRL_SELECT | SCE_CTRL_RIGHT | SCE_CTRL_LEFT))) {
             fsel = (fsel + (hit & SCE_CTRL_LEFT ? 3 : 1)) % 4; hit &= ~(SCE_CTRL_LEFT | SCE_CTRL_RIGHT);
         }
-        fsong = map == 9 && !paused ? fsel : -1;
+        fsong = paused ? -1 : map == 9 ? fsel : map == 1 && !menu && !dead ? 1 : -1;      /* the park plays the bounciest record */
+        if (map == 1 && fsong >= 0) music = 0;
         prev = pad.buttons;
         float lx = (pad.lx - 128) / 127.0f, ly = (pad.ly - 128) / 127.0f;
         float rx = (pad.rx - 128) / 127.0f, ry = (pad.ry - 128) / 127.0f;
@@ -4829,7 +4817,7 @@ int main(void) {
                 idle = lx == 0 && ly == 0 ? idle + dt : 0;
                 if (idle > 0.2f || aim || drive >= 0 || fly) sprinting = 0;
             }
-            float sp = (((pad.buttons & SCE_CTRL_CIRCLE) || sprinting) && !aim ? 8.0f : (aim ? 2.5f : 4.6f)) * (perk[P_COFFEE] ? 1.18f : 1) * (vice > 0 ? 1.15f : 1);
+            float sp = (map == 1 && py < -0.3f ? 0.5f : 1) * (((pad.buttons & SCE_CTRL_CIRCLE) || sprinting) && !aim ? 8.0f : (aim ? 2.5f : 4.6f)) * (perk[P_COFFEE] ? 1.18f : 1) * (vice > 0 ? 1.15f : 1);
             float fx = sinf(yaw), fz = cosf(yaw);
             if (ride <= 0 && drive < 0 && !fly && !riding && !chair) {
                 float mx = (-fx * ly - fz * lx) * sp, mz = (-fz * ly + fx * lx) * sp;
@@ -4852,13 +4840,14 @@ int main(void) {
             }
             probe = py;
             if (!(pad.buttons & SCE_CTRL_CROSS)) jumpLock = 0;         /* hold X to keep jumping */
-            if (ride <= 0 && !fly && !riding && !chair && (pad.buttons & SCE_CTRL_CROSS) && !jumpLock && py <= under(px, pz) + 0.01f) vy = map == 2 ? 5.0f : 4.5f;
+            if (ride <= 0 && !fly && !riding && !chair && (pad.buttons & SCE_CTRL_CROSS) && !jumpLock && py <= under(px, pz) + 0.01f && !(map == 1 && onMat(px, pz, py))) vy = map == 2 ? 5.0f : 4.5f;
             if (map == 14 && vy <= 0 && py > under(px, pz) && py - under(px, pz) < 0.45f) { py = under(px, pz); vy = 0; }
+            float fell = vy;
             vy -= (map == 2 ? 3.2f : 13) * dt; py += vy * dt;
+            if (map == 1 && drive < 0) parkMove(&px, &pz, &py, &vy, fell, dt, pad.buttons & SCE_CTRL_CROSS && !jumpLock, hit & SCE_CTRL_CROSS, -fx * ly - fz * lx, -fz * ly + fx * lx);
+            score += parkPay; parkPay = 0;
             if (py <= under(px, pz)) {
                 py = under(px, pz); vy = 0;
-                if (map == 1 && fabsf(py - 0.35f) < 0.01f)          /* blue mats bounce, orange mats launch */
-                    vy = (((int)(px - 52) / 8 + (int)(pz - 58) / 8) & 1 ? 7.5f : 5) + ((pad.buttons & SCE_CTRL_CROSS) ? 4 : 0);
             }
             banner -= dt;
             if (strikes > 0 && (strikeT -= dt) <= 0) {          /* airstrike walks forward */
@@ -5320,7 +5309,7 @@ int main(void) {
         glMatrixMode(GL_PROJECTION); glLoadIdentity();
         gluPerspective(aim ? fov * 0.66f : fov, 960.0f / 544.0f, 0.1f, 450);
         glMatrixMode(GL_MODELVIEW); glLoadIdentity();
-        float ey = 1.7f + py + sinf(bob) * 0.04f;
+        float ey = 1.7f + py + sinf(bob) * 0.04f - dip;
         float lookX = sinf(yaw + lookA) * cosf(pitch + lookP), lookY = sinf(pitch + lookP), lookZ = cosf(yaw + lookA) * cosf(pitch + lookP);
         int fpv = (drive >= 0 && (carFP || isBike[drive])) || (riding && gear == 3);
         { static const GLfloat redFog[4] = {0.45f, 0.04f, 0.1f, 1};
@@ -5329,7 +5318,8 @@ int main(void) {
         float cx0 = map ? 72 : 52, cz0 = map ? 72 : 52, orbit = clockT * 0.15f;
         if (map == 6) { float sh = nudgeT > 0 ? sinf(nudgeT * 90) * 0.5f : 0; gluLookAt(72 + sh, 29, camZ - 27, 72 + sh, 0, camZ, 0, 1, 0); }
         else if (menu && map == 9) gluLookAt(72 + sinf(orbit) * 16, 13, 46, 72, 3, 100, 0, 1, 0);
-        else if (menu && (map == 1 || map == 3 || map == 4 || map == 7 || map == 8)) gluLookAt(72 + sinf(orbit) * 27, 8.5f, 72 + cosf(orbit) * 27, 72, 0.5f, 72, 0, 1, 0);
+        else if (menu && map == 1) gluLookAt(72 + sinf(orbit) * 25, 11, 72 + cosf(orbit) * 25, 72, 2.5f, 72, 0, 1, 0);
+        else if (menu && (map == 3 || map == 4 || map == 7 || map == 8)) gluLookAt(72 + sinf(orbit) * 27, 8.5f, 72 + cosf(orbit) * 27, 72, 0.5f, 72, 0, 1, 0);
         else if (menu && map == 17) gluLookAt(72 + sinf(orbit) * 24, 21, 72 + cosf(orbit) * 24, 72, 1, 72, 0, 1, 0);
         else if (menu && map == 14) gluLookAt(72 + sinf(orbit) * 45, 40, 20 + cosf(orbit) * 16, 72, 8, 84, 0, 1, 0);
         else if (menu && map == 5) gluLookAt(72 + sinf(orbit) * 66, 36, 72 + cosf(orbit) * 66, 72, 0, 72, 0, 1, 0);
@@ -5736,6 +5726,7 @@ int main(void) {
         }
         if (!menu && !dead && map != 6) {
             if (banner > 0) text(312, 190, 10, "AIRSTRIKE", RGB(255,200,50));
+            if (map == 1) parkHud();
             if (blood && showWave > 0) text(284, 200, 10, "BLOOD MOON", RGB(255,40,60));
             if (drive >= 0 || (riding && gear == 3)) number(450, 440, 8, (int)((drive >= 0 ? fabsf(cars[drive].v) : sqrtf(svx*svx + svz*svz)) * 3.6f), RGB(60,240,220));
         }

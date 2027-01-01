@@ -45,7 +45,7 @@ static float lum(V3 a) { return a.x * 0.3f + a.y * 0.59f + a.z * 0.11f; }
 typedef struct { V3 sun; float sky; V3 amb; float lamps, neon, glow; int grain; } Mood;     /* grain 1 stone, 2 wood, 3 soft, 0 none */
 static const Mood mood[19] = {
     /* 0 Miami      */ {{1.95f,1.46f,0.92f}, 0.66f, {0.19f,0.19f,0.23f}, 1, 1.3f, 0.95f, 1},
-    /* 1 trampoline */ {{0,0,0}, 0, {0.50f,0.49f,0.55f}, 1, 1.6f, 1, 1},
+    /* 1 trampoline */ {{0,0,0}, 0, {0.66f,0.65f,0.70f}, 1.25f, 1.5f, 1, 1},
     /* 2 Emberton   */ {{0.34f,0.20f,0.20f}, 0.50f, {0.26f,0.20f,0.24f}, 1.3f, 2.4f, 1, 1},
     /* 3 cat        */ {{0,0,0}, 0, {0.46f,0.42f,0.43f}, 1.1f, 1.3f, 1, 2},
     /* 4 ice rink   */ {{0,0,0}, 0, {0.50f,0.53f,0.58f}, 1.05f, 1, 1, 0},
@@ -153,7 +153,7 @@ static Lamp lamps[900]; static int lampsN; static short *cellL[24][24]; static i
 static void addLamp(V3 p, V3 c, float r, int flat) { if (lampsN < 900) { Lamp l = {p, c, r, flat}; lamps[lampsN++] = l; } }
 static void gather_(void) {
     lampsN = 0;
-    for (int i = 0; i < lampN; i++) addLamp(v3(lamp_[i].x, indoor ? 7.6f : 6, lamp_[i].z), mul3(col3(lamp_[i].c), M->lamps), lamp_[i].r, 1);
+    for (int i = 0; i < lampN; i++) addLamp(v3(lamp_[i].x, mapId == 1 ? 14.2f : indoor ? 7.6f : 6, lamp_[i].z), mul3(col3(lamp_[i].c), M->lamps), lamp_[i].r, 1);
     for (int i = 0; i < glowN; i++) addLamp(v3(glow_[i].x, glow_[i].y - 0.25f, glow_[i].z), mul3(col3(glow_[i].c), (night ? 1.25f : 0.55f) * (glow_[i].cone > 0 ? 1 : 0.7f)), glow_[i].cone > 0 ? 11 : 4 + glow_[i].r * 2.5f, 0);
     for (int i = 0; i < roomN; i++) addLamp(v3(roomL[i].x, roomL[i].y, roomL[i].z), mul3(col3(roomL[i].c), 1.6f), roomL[i].r * 1.2f, 0);
     for (int i = 0; i < lavaN; i++) addLamp(v3((lava[i][0] + lava[i][2]) / 2, 0.9f, (lava[i][1] + lava[i][3]) / 2), v3(1.3f, 0.5f, 0.12f), 10, 0);
