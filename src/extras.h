@@ -54,6 +54,7 @@ static float crowd(float px, float py, float pz, float yaw, int alive) {
     for (int i = 0; i < MAXZ; i++) { if (zed[i].hp <= 0) continue; float dx = zed[i].x - px, dz = zed[i].z - pz, s = (sqrtf(dx * dx + dz * dz) + 3) * (0.4f + rand() % 100 * 0.012f); if (s < best) { best = s; who = i; } }
     if (who < 0) return 0.5f;
     const Zombie *e = &zed[who]; float dx = e->x - px, dz = e->z - pz; int near_ = dx * dx + dz * dz < 64;
+    if (map == 3) { playl(near_ || rand() % 3 == 0 ? L_HISS : L_YOWL, fminf(0.9f, 5 / (4 + sqrtf(dx * dx + dz * dz)))); return 0.8f + 2.4f / (1 + alive * 0.22f) + rand() % 100 * 0.013f; }
     voiceAt((near_ || e->kind == 1 || wave > 6) && rand() % 3 ? V_RAGE : V_MOAN, e->x, e->y, e->z, px, py, pz, yaw, throatOf(e, who), near_ ? 1.0f : 0.8f);
     return 0.45f + 1.9f / (1 + alive * 0.22f) + rand() % 100 * 0.011f;
 }

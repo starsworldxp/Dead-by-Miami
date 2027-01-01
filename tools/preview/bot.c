@@ -52,19 +52,19 @@ static void paths(void){static const float P[][4]={{72,20,0},{66,40,0},{64,48,0}
 /*FACES*/
 
 static struct{float*px,*pz,*py,*yaw,*pitch,*health;int*score,*gun,*menu,*mags,*res,*dead;float*calm;}B; static int bf,tgt=-1,BM,lastW=0,shotEvery,maxA,lastScore; static double bt,rT; static float hurtSum,lastH,skill,stuckT,qx,qz;
-static unsigned short bflow[2][G][G]; static __typeof__(flow) sv; static int goalOK;
-static void goal(float x,float y,float z){memcpy(sv,flow,sizeof flow);pathfind(x,y,z);for(int l=0;l<2;l++)for(int i=0;i<G;i++)for(int j=0;j<G;j++)bflow[l][i][j]=flow[l][i][j];memcpy(flow,sv,sizeof flow);}
+static unsigned short bflow[2][G][G];
+static void goal(float x,float y,float z){int(*was)[G][G]=flow;pathfind(x,y,z);for(int l=0;l<2;l++)for(int i=0;i<G;i++)for(int j=0;j<G;j++)bflow[l][i][j]=flow[l][i][j];flow=was;pathCell=-1;}
 static void hook(float*px,float*pz,float*py,float*yaw,float*pitch,int*menu,unsigned vbo,int*score,float*health,int*gun,float*calm,int*mags,int*res,int*dead){
  B.px=px;B.pz=pz;B.py=py;B.yaw=yaw;B.pitch=pitch;B.menu=menu;B.score=score;B.health=health;B.gun=gun;B.calm=calm;B.mags=mags;B.res=res;B.dead=dead;
- if(!bf++){load(BM,vbo);return;}
+ if(!bf++)return;
  if(*menu)return; bt+=1/30.0; int al=0;for(int i=0;i<MAXZ;i++)al+=zed[i].hp>0; if(al>maxA)maxA=al; if(*health<lastH-1)hurtSum+=lastH-*health; lastH=*health;
  if(wave!=lastW||*dead){printf("%6.1fs round %d starts; last took %.0fs, most at once %d, damage %.0f, score %d, perks %d%d%d%d forge %d guns %d%d%d%d%d bars %d crate %d\n",bt,wave,bt-rT,maxA,hurtSum,*score,perk[0],perk[1],perk[2],perk[3],upg[*gun],own[0],own[1],own[2],own[3],own[4],barN,crateAt);lastW=wave;rT=bt;maxA=0;hurtSum=0;fflush(stdout);}
  if(*dead||bt>atof(getenv("SECS"))){exit(0);} }
-void sceCtrlPeekBufferPositive(int a,SceCtrlData*p,int n){memset(p,0,sizeof*p);p->lx=p->ly=p->rx=p->ry=128; static int f;f++; if(!B.px)return; if(*B.menu){if(f>10&&f%4==0)p->buttons=SCE_CTRL_CROSS;return;}
+void sceCtrlPeekBufferPositive(int a,SceCtrlData*p,int n){memset(p,0,sizeof*p);p->lx=p->ly=p->rx=p->ry=128; static int f;f++; if(!B.px)return; if(*B.menu){if(f>10&&f%4==0)p->buttons=picNow<0||ids[picNow]!=BM?SCE_CTRL_RIGHT:SCE_CTRL_CROSS;return;}
  float x=*B.px,z=*B.pz,y=*B.py; Zombie*best=0;float bd=1e9,near1=1e9; for(int i=0;i<MAXZ;i++)if(zed[i].hp>0){float dx=zed[i].x-x,dz=zed[i].z-z,d=sqrtf(dx*dx+dz*dz);if(d<near1)near1=d; int vis=1;for(float k=.5;k<d;k+=.5)if(floorAt(x+dx*k/d,z+dz*k/d)>y+1.4f)vis=0; if(vis&&fabsf(zed[i].y-y)<2&&d<bd){bd=d;best=&zed[i];}}
  float mx=0,mz=0; /* world move */
  /* shopping */
- static float gx,gy,gz; static int want=0; if(f%30==0){want=0; if(near1>6||*B.calm>0){ for(int i=0;i<barN&&!want;i++){int k=bar_[i].kind; if((k==P_FORGE?!upg[*B.gun]:!perk[k])&&*B.score>=barCost[k]){gx=bar_[i].x+sinf(bar_[i].yaw)*1.1f;gz=bar_[i].z+cosf(bar_[i].yaw)*1.1f;gy=bar_[i].y;want=1;}}
+ static float gx,gy,gz; static int want=0; if(f%30==0){want=0; if(near1>6||*B.calm>0){ for(int i=0;i<barN&&!want;i++){int k=bar_[i].kind; if((k==P_FORGE?!upg[*B.gun]:k>=W_MP7?!own[wallGun[k-W_MP7]]:!perk[k])&&*B.score>=barCost[k]){gx=bar_[i].x+sinf(bar_[i].yaw)*1.1f;gz=bar_[i].z+cosf(bar_[i].yaw)*1.1f;gy=bar_[i].y;want=1;}}
    if(!want&&crateAt>=0&&(crateT!=0||(*B.score>=950&&*B.score<8000&&!own[2]))){want=2;gx=chest[crateAt].x;gz=chest[crateAt].z+1.2f;gy=chest[crateAt].y;}
    for(int i=0;i<5;i++)if(drop[i].t>0){want=3;gx=drop[i].x;gz=drop[i].z;gy=drop[i].y;}
    if(B.res[*B.gun]<40&&*B.score>=250){float bb=1e9;for(int i=0;i<chestN;i++)if(i!=crateAt&&!chest[i].open){float d=hypotf(chest[i].x-x,chest[i].z-z);if(d<bb){bb=d;gx=chest[i].x;gz=chest[i].z+1.2f;gy=chest[i].y;want=4;}}}
@@ -72,7 +72,7 @@ void sceCtrlPeekBufferPositive(int a,SceCtrlData*p,int n){memset(p,0,sizeof*p);p
  if(want){ if(hypotf(gx-x,gz-z)<1.0f){mx=gx-x;mz=gz-z;if(f%8==0&&(want!=2||crateT<=0))p->buttons|=SCE_CTRL_SQUARE;} else {int l=layerAt(x,z,y),bi=-1,bv=bflow[l][(int)x][(int)z];if(!bv)bv=99999;for(int i=0;i<8;i++){int a=(int)(x+.5f*0+sinf(i*PI/4)*1.0f),b=(int)(z+cosf(i*PI/4)*1.0f);if(a<1||b<1||a>=G-1||b>=G-1)continue;int v=bflow[l][a][b];if(v&&v<bv){bv=v;bi=i;}}if(bi>=0){mx=floorf(x+sinf(bi*PI/4))+.5f-x;mz=floorf(z+cosf(bi*PI/4))+.5f-z;}} }
  if(near1<5.5f){float bs=-1e9;int bi=-1;for(int i=0;i<16;i++){float sx=sinf(i*PI/8),sz=cosf(i*PI/8),s=0;int k;for(k=1;k<=7;k++){float f2=floorAt(x+sx*k*.7f,z+sz*k*.7f);if(f2>y+.5f||f2<y-1)break;}s=k*1.0f;for(int j=0;j<MAXZ;j++)if(zed[j].hp>0){float d=hypotf(zed[j].x-x-sx*2.5f,zed[j].z-z-sz*2.5f);s-=9/(d*d+.3f);}if(s>bs){bs=s;bi=i;}}mx=sinf(bi*PI/8);mz=cosf(bi*PI/8);if(near1<3)p->buttons|=SCE_CTRL_CIRCLE;}
  float l=hypotf(mx,mz),s=sinf(*B.yaw),c=cosf(*B.yaw); if(l>0.05f){mx/=l;mz/=l; float fw=mx*s+mz*c,st=mx*-c+mz*s; p->ly=128-fw*120;p->lx=128+st*120;}
- if(best){float ty=atan2f(best->x-x,best->z-z)-*B.yaw;while(ty>PI)ty-=2*PI;while(ty<-PI)ty+=2*PI; float jit=sinf(f*.13f)*0.03f*skill; ty+=jit; float e=fmaxf(-1,fminf(1,ty*2.6f)); p->rx=128-(e<0?-1:1)*sqrtf(fabsf(e))*120; float tp=atan2f(best->y+1.35f-(y+1.7f),bd)-*B.pitch; e=fmaxf(-1,fminf(1,tp*3)); p->ry=128-(e<0?-1:1)*sqrtf(fabsf(e))*120; if(bd<1.9f&&f%20==0)p->buttons|=SCE_CTRL_RIGHT; if(fabsf(ty)<0.35f/fmaxf(1,bd)+0.02f&&bd<30&&best->rise<=0)p->buttons|=SCE_CTRL_RTRIGGER;}
+ if(best){float ty=atan2f(best->x-x,best->z-z)-*B.yaw;while(ty>PI)ty-=2*PI;while(ty<-PI)ty+=2*PI; float jit=sinf(f*.13f)*0.03f*skill; ty+=jit; float e=fmaxf(-1,fminf(1,ty*2.6f)); p->rx=128-(e<0?-1:1)*sqrtf(fabsf(e))*120; float tp=atan2f(best->y+(BM==3?0.75f:1.35f)-(y+1.7f),bd)-*B.pitch; e=fmaxf(-1,fminf(1,tp*3)); p->ry=128-(e<0?-1:1)*sqrtf(fabsf(e))*120; if(bd<1.9f&&f%20==0)p->buttons|=SCE_CTRL_RIGHT; if(fabsf(ty)<0.35f/fmaxf(1,bd)+0.02f&&bd<30&&best->rise<=0)p->buttons|=SCE_CTRL_RTRIGGER;}
  else if(want&&l>0.05f){float ty=atan2f(mx,mz)-*B.yaw;while(ty>PI)ty-=2*PI;while(ty<-PI)ty+=2*PI;p->rx=128-fmaxf(-1,fminf(1,ty*2))*100;}
  if(B.mags[*B.gun]<8&&B.res[*B.gun]>0&&near1>6&&!want&&f%8==0)p->buttons|=SCE_CTRL_SQUARE;
  if(B.mags[*B.gun]==0&&B.res[*B.gun]==0&&f%10==0)p->buttons|=SCE_CTRL_TRIANGLE;

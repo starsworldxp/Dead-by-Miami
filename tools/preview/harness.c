@@ -57,6 +57,9 @@ static void PC_HOOK(float*px,float*pz,float*py,float*yaw,float*pitch,int*menu,un
  if(S_[shotI].fl&4){*px=startX+S_[shotI].x;*pz=startZ+S_[shotI].z;}
  memset(zed,0,sizeof zed); if(S_[shotI].fl&1)for(int i=0;i<5;i++){float d=4+i*2.2f,o=(i%3-1)*0.35f;zed[i].x=*px+sinf(*yaw+o)*d;zed[i].z=*pz+cosf(*yaw+o)*d;zed[i].yaw=*yaw+PI;zed[i].hp=5;zed[i].t=i;zed[i].y=*py;}
 
+ if(S_[shotI].fl&16){ /* a line of cats: walking, running, pouncing, striking, fallen, crouching */
+  for(int i=0;i<6;i++){Zombie*e=&zed[i];float o=(i-2.5f)*1.5f,d=getenv("CATD")?atof(getenv("CATD")):3.4f;if(getenv("CATD"))o*=0.55f;e->x=*px+sinf(*yaw)*d+cosf(*yaw)*-o;e->z=*pz+cosf(*yaw)*d+sinf(*yaw)*o;e->y=*py;e->hp=5;e->t=3+i*1.3f;e->yaw=*yaw+PI+(S_[shotI].fl&32?1.35f:(i-2.5f)*0.25f+0.45f);
+   catS[i].x=e->x;catS[i].z=e->z;catS[i].phase=0.15f+i*0.1f;catS[i].spd=i==0?1.6f:i==1?5:0;catS[i].run=i==1;if(i==2)e->leap=0.30f;if(i==3){e->atk=0.72f;e->bit=1;}if(i==4){e->hp=0;e->die=DIE-1;e->counted=1;}if(i==5)e->leap=0.70f;if(getenv("FACE")){e->y=*py+0.55f;e->leap=0;e->atk=0;e->hp=5;e->die=0;e->counted=0;catS[i].spd=1;catS[i].run=0;e->yaw=*yaw+PI+(i%3-1)*0.5f*atof(getenv("FACE"));}}}
  shotFr++; st_v=st_d=0;}
 void vglSwapBuffers(int a){ if(glGetError())fprintf(stderr,"GL error\n"); if(shotFr==4){static unsigned char px[960*544*4];glBindFramebuffer(GL_READ_FRAMEBUFFER,fbo);glBindFramebuffer(GL_DRAW_FRAMEBUFFER,rfb);glBlitFramebuffer(0,0,960,544,0,0,960,544,GL_COLOR_BUFFER_BIT,GL_NEAREST);glBindFramebuffer(GL_FRAMEBUFFER,rfb);glReadPixels(0,0,960,544,GL_RGBA,GL_UNSIGNED_BYTE,px);glBindFramebuffer(GL_FRAMEBUFFER,fbo);char n[200];snprintf(n,200,"%s%s.png",outp,S_[shotI].n);png(n,960,544,px);fprintf(stderr,"%-12s verts %7ld draws %4ld world %d shad %d spill %d\n",S_[shotI].n,st_v,st_d,worldN,shadN,spillN);} }
 int main(int c,char**v){outp=v[1];shotf=v[2];return game_main();}

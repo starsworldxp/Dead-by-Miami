@@ -1,9 +1,8 @@
 /* ====================== The zombies game: points, mystery crate, bars, drops, and the sounds that go with it ====================== */
 
 /* ---------- longer sounds. All of it is made on the build machine (maps/sound.bin); if that is missing, here ---------- */
-enum { L_GROAN1, L_GROAN2, L_GROAN3, L_GROAN4, L_BITE, L_START, L_END, L_GRAB, L_CRATE, L_HEART, L_SPLAT, L_KNIFE, L_BUY, L_DOWN, L_COUNT };
-static const int longN[L_COUNT] = {76800, 62400, 86400, 57600, 33600, 216000, 240000, 48000, 120000, 28800, 16800, 14400, 43200, 96000};
-#define LONG_ALL 1140000
+static const int longN[L_COUNT] = {76800, 62400, 86400, 57600, 33600, 216000, 240000, 48000, 120000, 28800, 16800, 14400, 43200, 96000, 43200, 57600, 33600, 26400};
+#define LONG_ALL 1300800
 #define AMB_N 288000                              /* 12 s at 24 kHz, loops */
 static short longS[LONG_ALL], ambS[AMB_N];
 static const short *longP[L_COUNT];
@@ -62,6 +61,10 @@ static void makeLong(void) {
             else if (id == L_KNIFE) v = reso(&q[0], ns, 2600 + 5200 * sinf(fminf(1, t * 7) * PI), 1.6f) * sinf(fminf(1, t * 5.5f) * PI) * 0.75f;
             else if (id == L_BUY) { for (int k = 0; k < 2; k++) { float u = t - k * 0.085f; if (u > 0) v += (sinf(2*PI*(k ? 2637 : 1976)*u) + 0.5f * sinf(2*PI*(k ? 5290 : 3960)*u)) * expf(-u * (k ? 6 : 16)) * 0.25f; } v += ns * expf(-t * 130) * 0.5f; }
             else if (id == L_DOWN) { e = expf(-t * 1.3f); v = (sinf(2*PI*(180*t - 38*t*t)) * 0.5f + sinf(2*PI*(127*t - 27*t*t)) * 0.5f + l2 * 3) * e * fminf(1, t * 30); }
+            else if (id == L_HISS) { e = fminf(1, t * 25) * expf(-fmaxf(0, t - 0.35f) * 7); v = (reso(&q[0], ns, 3100 + 900 * sinf(t * 9), 1.6f) * 1.1f + reso(&q[1], ns, 6200, 2) * 0.7f + reso(&q[2], ns, 950, 3) * 0.35f * (0.6f + 0.4f * sinf(2*PI*34*t))) * e; }      /* an angry cat */
+            else if (id == L_YOWL) { float u = t / 1.2f, f = 330 + 290 * sinf(fminf(1, u * 1.25f) * PI) + 14 * sinf(2*PI*17*t); static float p_; if (!i) p_ = 0; p_ += f / 48000; if (p_ >= 1) p_ -= 1; e = fminf(1, t * 14) * fminf(1, (1.2f - t) * 4); float x = p_ * 2 - 1 + ns * 0.35f; v = (reso(&q[0], x, 800 + 700 * sinf(u * PI), 4) * 1.5f + reso(&q[1], x, 2300 - 500 * u, 6) * 1.0f + reso(&q[2], x, 3600, 7) * 0.5f) * e * 0.62f; }
+            else if (id == L_BOING) { float f = 92 + 120 * (1 - expf(-t * 9)) ; static float p_; if (!i) p_ = 0; p_ += f * (1 + 0.16f * sinf(2*PI*24*t) * expf(-t * 4)) / 48000; v = (sinf(2*PI*p_) + 0.45f * sinf(4*PI*p_) + 0.2f * sinf(6*PI*p_)) * expf(-t * 5.5f) * fminf(1, t * 220) * 0.8f + l2 * 5 * expf(-t * 30) + (sinf(2*PI*1210*t) + sinf(2*PI*1873*t) * 0.6f) * expf(-t * 16) * 0.09f; }      /* springs and a tight mat */
+            else if (id == L_FOAM) v = (low * 3.2f * expf(-t * 9) + reso(&q[0], ns, 620 - 500 * t, 1.5f) * expf(-t * 12) * 0.7f) * fminf(1, t * 60) + sinf(2*PI*(95*t - 60*t*t)) * expf(-t * 14) * 0.6f;
             o[i] = (short)(tanhf(v * 1.15f) * 23000);
         }
     }
@@ -204,6 +207,9 @@ static void beam(float x, float y, float z, float w, float h, unsigned c, float 
 }
 static void sway(const Zombie *e, int i, float *lean, float *roll) { *lean = 9 + 5 * sinf(e->t * 3.5f + i); *roll = 7 * sinf(e->t * 3.5f + i * 1.7f); }
 static void eyes(const Zombie *e, int i, float yaw) {
+#ifndef BAKE
+    if (map == 3 && e->hp > 0) { const float (*p)[3] = catS[i].eye; float fx = sinf(e->yaw), fz = cosf(e->yaw), to = fx * (camX - e->x) + fz * (camZ_ - e->z); if (to > 0) for (int k = 0; k < 2; k++) glowDot(p[k][0] + fx * 0.03f, p[k][1], p[k][2] + fz * 0.03f, 0.075f * catSize(e), (catEye[(i * 5 + i / 6) % COATS] & 0xFFFFFF) | 85u << 24, yaw); return; }
+#endif
     if (e->hp <= 0 || map == 3 || blocky) return;
     float l, r, sc = e->kind == 2 ? 1.22f : 1; sway(e, i, &l, &r); l *= PI / 180; r *= PI / 180; float s = sinf(e->yaw), c = cosf(e->yaw), up = e->rise > 0 ? -1.9f * e->rise / RISE : 0;
     for (int k = -1; k <= 1; k += 2) {

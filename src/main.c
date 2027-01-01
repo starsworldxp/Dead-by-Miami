@@ -4204,7 +4204,7 @@ static void number(float x, float y, float s, int v, unsigned c) {
     text(x, y, s, t + i, c);
 }
 
-typedef struct { float x, z, yaw, t, hit, atk, die, y; int hp; float tx, tz; int kind, counted; float lx, lz, check, strict; int stuck; float rise; /* kind: 0 walker 1 runner 2 brute */ } Zombie;
+typedef struct { float x, z, yaw, t, hit, atk, die, y; int hp; float tx, tz; int kind, counted; float lx, lz, check, strict; int stuck; float rise, leap, lvx, lvz; int bit; /* kind: 0 walker 1 runner 2 brute */ } Zombie;
 static Zombie zed[MAXZ];
 
 static int mannequin;
@@ -4248,25 +4248,9 @@ static void ball(float x, float y, float z, float r, unsigned c) {
     }
     sides = keep;
 }
-static void catZombie(const Zombie *e) {        /* big enough that body and head shots line up */
-    static const unsigned furs[3] = {RGB(225,130,45), RGB(70,70,80), RGB(230,220,200)};
-    unsigned f = e->hit > 0 ? RGB(255,255,255) : furs[e->kind], d = shade(f, 0.7f);
-    float w = sinf(e->t * 9);
-    model(e->x, e->z, e->yaw); oy = e->y;
-    tall = (e->kind == 2 ? 1.22f : 1) * (e->hp > 0 ? 1 : fmaxf(0.08f, (e->die - DIE + 0.6f) / 0.6f));
-    tube(0, 0.95f, -0.55f, 0.28f, 0, 1.05f, 0.25f, 0.33f, 1, f);
-    for (int s = -1; s <= 1; s += 2) {
-        tube(s * 0.2f, 0.02f, 0.25f + w * s * 0.2f, 0.08f, s * 0.2f, 0.95f, 0.2f, 0.12f, 1, d);
-        tube(s * 0.2f, 0.02f, -0.45f - w * s * 0.2f, 0.08f, s * 0.2f, 0.9f, -0.45f, 0.14f, 1, d);
-        tube(s * 0.17f, 1.72f, 0.42f, 0.09f, s * 0.22f, 1.98f, 0.42f, 0.01f, 1, d);       /* ears */
-        box(s * 0.11f, 1.59f, 0.73f, 0.055f, 0.045f, 0.02f, RGB(140,255,90));
-        box(s * 0.11f, 1.59f, 0.755f, 0.012f, 0.045f, 0.005f, RGB(10,10,10));
-    }
-    ball(0, 1.52f, 0.45f, 0.3f, f);
-    box(0, 1.45f, 0.75f, 0.05f, 0.03f, 0.02f, RGB(240,120,140));
-    tube(0, 1.05f, -0.55f, 0.07f, w * 0.2f, 1.75f, -0.9f, 0.04f, 1, f);                  /* tail */
-    tall = 1;
-}
+#ifndef BAKE
+#include "cats.h"
+#endif
 /* who wears what: odd numbers are men; some of the women wear business suits */
 static int suited(int i) { return !(i & 1) && !bikini && !mannequin && (dance != 0 || (i / 2) % 4 == 1 || (i / 2) % 4 == 2); }
 static unsigned womanHair(int i) {
@@ -4323,7 +4307,6 @@ static void blockyZombie(const Zombie *e, int i) {
 }
 static void sway(const Zombie *e, int i, float *lean, float *roll);
 static void zombie(const Zombie *e, int i) {
-    if (map == 3) { catZombie(e); return; }
     if (blocky) { blockyZombie(e, i); return; }
     int look = mannequin ? i % HUMANS : HUMANS + (i * 5 + i / 8) % (LOOKS - HUMANS);
     float dx = e->x - camX, dz = e->z - camZ_;
@@ -4386,6 +4369,12 @@ static int flowNext(float x, float z, float y, float *tx, float *tz) {
     return 1;
 }
 static float biteX, biteZ;
+#ifdef BAKE
+#define LEAP 1
+#define LEAP_UP 1
+#endif
+enum { L_GROAN1, L_GROAN2, L_GROAN3, L_GROAN4, L_BITE, L_START, L_END, L_GRAB, L_CRATE, L_HEART, L_SPLAT, L_KNIFE, L_BUY, L_DOWN, L_HISS, L_YOWL, L_BOING, L_FOAM, L_COUNT };
+static void playl(int id, float vol);
 /* moves, spawns and attacks; returns damage done to the player this frame */
 static void emit(float x, float y, float z, int n, float spd, unsigned c, float grav, float life, float size);
 static float zombiesUpdate(float px, float py, float pz, float dt, int frame, int canBite, int *aliveOut) {
@@ -4479,12 +4468,22 @@ static float zombiesUpdate(float px, float py, float pz, float dt, int frame, in
         if (lastOne) v = fmaxf(v, 3.4f);                     /* the straggler sprints */
         float s = v * dt;
         if (e->strict > 0) s = fminf(s, reachT);
+        if (map == 3 && e->leap > 0) {                       /* a cat in mid-pounce goes where it was aimed, so you can step aside */
+            e->leap -= dt; e->yaw = atan2f(e->lvx, e->lvz);
+            if (e->leap < LEAP - LEAP_UP && dist * dist > 1.0f) walk(&e->x, &e->z, e->y, e->lvx * dt, e->lvz * dt);
+            if (e->leap < LEAP - LEAP_UP && canBite && e->atk <= 0 && dist * dist < 1.5f && fabsf(py - e->y) < 1) { bitten += e->kind == 2 ? 42 : (wave < 4 ? 22 : 30); e->atk = 0.9f; e->bit = 0; biteX = e->x; biteZ = e->z; }
+            if (e->leap <= 0) { e->atk = fmaxf(e->atk, 0.35f); e->bit = 0; e->leap = -2.5f - rand() % 30 * 0.1f; }
+            continue;
+        }
+        if (map == 3 && e->leap < 0) e->leap = fminf(0, e->leap + dt);
+        if (map == 3 && e->leap == 0 && e->strict <= 0 && dist > 2.6f && dist < 5.2f && fabsf(py - e->y) < 1.3f && (frame + i) % 9 == 0 && rand() % 3 == 0 && clearLine(e->x, e->z, px, pz)) {
+            float q = fminf(8.5f, (dist - 0.5f) / (LEAP - LEAP_UP)); e->leap = LEAP; e->lvx = dx / dist * q; e->lvz = dz / dist * q; if (rand() % 2) playl(L_HISS, fminf(0.8f, 2.4f / dist)); }
         if (dist * dist > 1.4f || fabsf(py - e->y) >= 1) {
             float yaw_ = e->strict > 0 ? atan2f(mx, mz) : e->yaw;
             walk(&e->x, &e->z, e->y, sinf(yaw_) * s, cosf(yaw_) * s);
         } else if (canBite && e->atk <= 0) {
             bitten += e->kind == 2 ? 42 : (wave < 4 ? 22 : 30);
-            e->atk = 0.9f; biteX = e->x; biteZ = e->z;
+            e->atk = 0.9f; e->bit = 1; biteX = e->x; biteZ = e->z;
         }
     }
     *aliveOut = alive;
@@ -5199,6 +5198,7 @@ int main(void) {
                 for (int i = 0; i < MAXZ; i++) {
                     Zombie *e = &zed[i];
                     if (e->hp <= 0) continue;
+                    if (map == 3) { int hd = 0; float t = catShot(i, px, 1.7f + py, pz, dx, dy, dz, &hd); if (t > 0 && t < reach) { reach = t; best = e; head = hd; } continue; }      /* cats: where the body is now */
                     float t = ((e->x - px) * dx + (e->z - pz) * dz) / (dx * dx + dz * dz);
                     float ex = px + dx * t - e->x, ez = pz + dz * t - e->z, y = 1.7f + py + dy * t - e->y;
                     if (t > 0 && t < reach && ex * ex + ez * ez < 0.22f && y > 0 && y < (e->kind == 2 ? 2.5f : 2.05f)) {
@@ -5218,8 +5218,8 @@ int main(void) {
                     best->hp -= deadeye > 0 ? 9999 : (head ? 3 : 1) * dmg[gun] * (upg[gun] ? 3 : 1); best->hit = 0.08f; marker = 0.12f; play(S_THWIP);
                     emit(px + dx * reach, 1.7f + py + dy * reach, pz + dz * reach, 7, 2.4f, RGB(130,8,14), 9, 0.5f, 0.045f);
                     score += pay(best->hp > 0 ? 10 : (head ? 100 : 60));
-                    if (best->hp > 0 && rand() % 6 == 0) voiceAt(V_PAIN, best->x, best->y, best->z, px, py, pz, yaw, throatOf(best, best - zed), 0.9f);
-                    if (best->hp <= 0) { best->die = DIE; if (gun < 3 || gun == 5) res[gun] += 2; if (head) { heatUp(0.07f); splat(); emit(best->x, best->y + 1.75f, best->z, 30, 4.5f, RGB(150,10,16), 9, 0.8f, 0.07f); } }
+                    if (best->hp > 0 && map != 3 && rand() % 6 == 0) voiceAt(V_PAIN, best->x, best->y, best->z, px, py, pz, yaw, throatOf(best, best - zed), 0.9f);
+                    if (best->hp <= 0) { best->die = DIE; if (gun < 3 || gun == 5) res[gun] += 2; if (head) { heatUp(0.07f); splat(); emit(best->x, best->y + (map == 3 ? 1.0f : 1.75f), best->z, 30, 4.5f, RGB(150,10,16), 9, 0.8f, 0.07f); } }
                 }
                 pitch += (gun == 2 ? 0.4f : (gun == 4 ? 1.8f : (gun ? 0.6f : 1.0f))) * (aim ? 0.004f : 0.01f);
             }
@@ -5231,7 +5231,7 @@ int main(void) {
                 if (e->hp <= 0 && e->counted != 1 && e->die > 0) {           /* neon burst on a kill */
                     int quiet = e->counted == 2; e->counted = 1; streak++; kills++; sav.kills++; if (!quiet) heatUp(0.10f);
                     if (vice > 0) emit(e->x, e->y + 1.2f, e->z, 26, 5, kills & 1 ? RGB(255,60,170) : RGB(60,230,255), 2, 0.9f, 0.08f);
-                    if (!quiet) { emit(e->x, e->y + 1.1f, e->z, 20, 3.4f, RGB(120,8,14), 9, 0.9f, 0.075f); emit(e->x, e->y + 1.2f, e->z, 8, 1.2f, RGB(255,150,40), -1.2f, 1.1f, 0.04f); maybeDrop(e->x, e->y, e->z); if (rand() % 4) voiceAt(V_DEATH, e->x, e->y, e->z, px, py, pz, yaw, throatOf(e, i), 1); }
+                    if (!quiet) { emit(e->x, e->y + 1.1f, e->z, 20, 3.4f, RGB(120,8,14), 9, 0.9f, 0.075f); emit(e->x, e->y + 1.2f, e->z, 8, 1.2f, RGB(255,150,40), -1.2f, 1.1f, 0.04f); maybeDrop(e->x, e->y, e->z); if (map == 3) playl(L_YOWL, 0.6f); else if (rand() % 4) voiceAt(V_DEATH, e->x, e->y, e->z, px, py, pz, yaw, throatOf(e, i), 1); }
                     if (streak == 10) { streak = 0; strikes = 7; strikeT = 0.8f; banner = 2.5f; play(S_DING); }
                 }
             }
@@ -5355,8 +5355,9 @@ int main(void) {
         if (map == 5) drawSea(clockT);
         int seaN = nv - skyN;                            /* the sea lies below deck: keep it out of the mirror */
         if (map == 14) drawFrost(clockT, menu ? 72 : px, menu ? 70 : pz);
+        catN = coN = 0; if (map == 3 && !menu) { catStart(); catsBuild(paused ? 0 : dt, yaw, zshad, &zs, 90000); }
         for (int i = 0; i < MAXZ; i++) {
-            if (zed[i].hp <= 0 && zed[i].die <= 0) continue;
+            if (map == 3 || (zed[i].hp <= 0 && zed[i].die <= 0)) continue;
             float dx = zed[i].x - px, dz = zed[i].z - pz, d2 = dx * dx + dz * dz;
             if (opt && !inView(zed[i].x, zed[i].y + 0.9f, zed[i].z, 2.2f) && !inView(zed[i].x, -zed[i].y - 0.9f, zed[i].z, 2.2f)) continue;
             if ((blocky && nv > 150000) || d2 > 8100 || dx * sinf(yaw) + dz * cosf(yaw) < -3) continue;   /* not visible */
@@ -5517,6 +5518,7 @@ int main(void) {
         glBindBuffer(GL_ARRAY_BUFFER, bkDyn);             /* everything that moves goes to the GPU once */
         glBufferData(GL_ARRAY_BUFFER, nv * sizeof(Vert), dbuf, GL_DYNAMIC_DRAW);
         glBindBuffer(GL_ARRAY_BUFFER, 0);
+        catsSend();
         #define MOVING(a, n) (glBindBuffer(GL_ARRAY_BUFFER, bkDyn), draw(0, a, n), glBindBuffer(GL_ARRAY_BUFFER, 0))
         float skyX = menu ? cx0 : px, skyZ = menu ? cz0 : pz;
         int painted = bkOn && bkSky && !blood;
@@ -5531,7 +5533,7 @@ int main(void) {
                 if (painted) { glDisable(GL_FOG); glDepthMask(GL_FALSE); bakedSky(skyX, skyZ); glDepthMask(GL_TRUE); glEnable(GL_FOG); }
                 bakedLayer(1, 1);
                 MOVING(skyN + seaN, zedN - seaN);
-                drawActors(1);
+                drawActors(1); catsDraw(1);
                 glPopMatrix();
                 glClear(GL_DEPTH_BUFFER_BIT);
                 bakedGloss(px, pz, gloss);
@@ -5544,7 +5546,7 @@ int main(void) {
             draw(0, floorN, aboveN);
             glBindBuffer(GL_ARRAY_BUFFER, 0);
             MOVING(skyN + seaN, zedN - seaN);
-            drawActors(1);
+            drawActors(1); catsDraw(1);
             glPopMatrix();
             glClear(GL_DEPTH_BUFFER_BIT);
             /* 2. lay the floor over it, see-through: more mirror further away (Fresnel) */
@@ -5572,7 +5574,7 @@ int main(void) {
             glBindBuffer(GL_ARRAY_BUFFER, 0);
         }
         MOVING(skyN, zedN);
-        drawActors(0);
+        drawActors(0); catsDraw(0);
 
         /* shadows: depth test stops overlaps from darkening twice */
         glEnable(GL_BLEND); glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
