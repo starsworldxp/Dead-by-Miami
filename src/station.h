@@ -6,7 +6,7 @@
 enum { Z_CON = RGB(150,153,158), Z_CON2 = RGB(112,115,121), Z_STL = RGB(104,124,148), Z_PAN = RGB(172,186,200), Z_RST = RGB(150,82,46), Z_SNW = RGB(238,243,252), Z_DRK = RGB(40,46,56), Z_YEL = RGB(222,170,36), Z_ORG = RGB(208,90,34), Z_ICE = RGB(150,208,232), Z_WRM = RGB(255,186,66), Z_GRT = RGB(84,92,106), Z_TIL = RGB(186,194,196), Z_OLV = RGB(96,102,78), Z_RED = RGB(176,36,34) };
 static void lampR(float x, float z, float y, float r, unsigned c, int along) {        /* a strip light and its glow */
     float a = along ? 0.14f : 0.75f, b = along ? 0.75f : 0.14f; K(x - a, z - b, x + a, z + b, y, y + 0.07f, RGB(255,250,232)); K(x - a - 0.05f, z - b - 0.05f, x + a + 0.05f, z + b + 0.05f, y + 0.07f, y + 0.14f, Z_GRT);
-    if (roomN < 160) { roomL[roomN].x = x; roomL[roomN].y = y - 0.3f; roomL[roomN].z = z; roomL[roomN].r = r; roomL[roomN++].c = c; }
+    if (roomN < 160) { roomL[roomN].x = x; roomL[roomN].y = y - 0.3f; roomL[roomN].z = z; roomL[roomN].r = r; roomL[roomN++].c = shade(c, 0.55f); }
 }
 static void bulkhead(float x, float y, float z, int ax, int dir, unsigned c) {          /* a caged lamp over a door */
     float d = dir * 0.16f; if (ax) K(fminf(x, x + d), z - 0.17f, fmaxf(x, x + d), z + 0.17f, y, y + 0.2f, c); else K(x - 0.17f, fminf(z, z + d), x + 0.17f, fmaxf(z, z + d), y, y + 0.2f, c);
