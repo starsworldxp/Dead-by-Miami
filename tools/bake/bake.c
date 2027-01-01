@@ -63,7 +63,7 @@ static const Mood mood[20] = {
     /* 16 zombie    */ {{0.16f,0.22f,0.16f}, 0.34f, {0.27f,0.31f,0.27f}, 1.3f, 1.8f, 1, 1},
     /* 17 splash    */ {{0.22f,0.23f,0.25f}, 1.0f, {0.15f,0.16f,0.18f}, 1, 1.2f, 1, 1},
     /* 18 alley     */ {{0.18f,0.20f,0.34f}, 0.50f, {0.42f,0.38f,0.58f}, 1, 3.4f, 1, 1},
-    /* 19 station   */ {{0.95f,0.92f,0.90f}, 0.66f, {0.17f,0.185f,0.215f}, 1.0f, 1.5f, 0.95f, 3}};
+    /* 19 station   */ {{0.95f,0.92f,0.90f}, 0.66f, {0.17f,0.185f,0.215f}, 0.8f, 1.5f, 0.95f, 3}};
 static const Mood *M;
 static int indoor, night;
 static const V3 SUN = {-0.5283f, 0.8128f, -0.2438f};          /* matches SUNX, SUNZ in the game */

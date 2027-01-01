@@ -16,7 +16,7 @@ Build: [![Build VPK](https://github.com/starsworldxp/Miami-by-Dead/actions/workf
 # Miami by Dead
 
 - Miami by Dead is a homebrew first-person shooter for the PS Vita. Survive round after round of the dead, earn points, and spend them on guns, drinks and mystery boxes.
-- 19 maps, from sunset Miami and a luxury trimaran to neon alleys, a ski slope, a giant pinball table and a house full of cats.
+- 20 maps, from sunset Miami and a luxury trimaran to an Arctic research station, a trampoline park, a giant pinball table and a house full of cats.
 - Lighting, shadows, people and sounds are worked out ahead of time on a PC, so the Vita loads quickly and spends its power on the game.
 - Uses what only a Vita has: tilt to aim, tap the screen, and double-tap the back to go into VICE mode.
 
@@ -24,6 +24,7 @@ Build: [![Build VPK](https://github.com/starsworldxp/Miami-by-Dead/actions/workf
 |:-:|:-:|
 | <img src="./art/readme/miami.jpg" alt="Miami at sunset" width="400"/> | <img src="./art/readme/yacht.jpg" alt="Yacht, a three-hulled ship far out at sea" width="400"/> |
 | <img src="./art/readme/neon_alley.jpg" alt="Neon Alley" width="400"/> | <img src="./art/readme/maps.jpg" alt="Choosing a map" width="400"/> |
+| <img src="./art/readme/last_signal.jpg" alt="Last Signal, an Arctic research station" width="400"/> | <img src="./art/readme/trampoline.jpg" alt="The trampoline park" width="400"/> |
 
 <sub>Pictures taken from the game's PC preview.</sub>
 
@@ -71,7 +72,7 @@ Nightly
 | R / L | Fire / aim (tilt the Vita for fine aim) |
 | Square | Reload, open, buy, get in |
 | Triangle | Swap gun |
-| Cross / Circle | Jump / sprint |
+| Cross / Circle | Jump (hold to keep jumping, even while running) / sprint |
 | D-pad up / down | Medkit / grenade |
 | D-pad right / left | Knife / VICE mode, when the heat bar is full |
 | Select | Floor reflections on or off (off is faster) |
@@ -85,6 +86,14 @@ Kills close together, headshots and knifings fill the heat bar. When it is full,
 - Buy an MP7, SCAR or LMG from the neon signs on the walls. Ammo is half price once you own the gun.
 - Try your luck with the mystery box for the ray gun and the RPG.
 - Upgrade what you carry at the forge.
+
+## Last Signal
+A research station in the snow that stopped answering. Two floors, catwalks between every building, and more than one way up to each roof. Nowhere is out of reach: the dead climb crates and railings too. They come in from the snow and the back rooms, never where you are looking.
+
+## Trampoline park
+- Hold Cross to bounce. Press it just as you land and each bounce goes higher, up to twice as high.
+- Foam pits catch you softly; hold Cross to jump back out.
+- Chain the trampolines to the high ledges. There is a reward at the top.
 
 ## Bars
 - **Iron Rum**: double health
