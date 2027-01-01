@@ -81,17 +81,15 @@ static void makeLong(void) {
 static void *const sndBlock[5] = {snd, mus, alt, longS, ambS};
 static const int sndSize[5] = {sizeof(snd), sizeof(mus), sizeof(alt), sizeof(longS), sizeof(ambS)};
 static void makeAllSound(void) {
-#ifdef BAKE
-    FILE *f = NULL;
-#else
-    FILE *f = fopen(BK_DIR "/sound.bin", "rb");
-#endif
     longTable();
-    if (f) {
-        int h[6], ok = fread(h, sizeof(h), 1, f) == 1 && h[0] == (int)BK_MAGIC;
-        for (int i = 0; i < 5 && ok; i++) ok = h[i + 1] == sndSize[i] && fread(sndBlock[i], 1, sndSize[i], f) == (size_t)sndSize[i];
-        fclose(f); if (ok) return;
+#ifndef BAKE
+    Disk f = dopen(BK_DIR "/sound.bin");
+    if (DOK(f)) {
+        int h[6], ok = dread(f, h, sizeof(h)) && h[0] == (int)BK_MAGIC;
+        for (int i = 0; i < 5 && ok; i++) ok = h[i + 1] == sndSize[i] && dread(f, sndBlock[i], sndSize[i]);
+        dclose(f); if (ok) return;
     }
+#endif
     makeSounds(); makeMusic(); makeAlt(); makeLong();
 }
 

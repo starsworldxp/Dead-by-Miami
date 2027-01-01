@@ -32,6 +32,7 @@ target_link_libraries(${PROJECT_NAME}
   SceDisplay_stub
   SceCtrl_stub
   SceAudio_stub
+  ScePower_stub
   SceCommonDialog_stub
   SceAppMgr_stub
   SceAppUtil_stub
@@ -53,6 +54,12 @@ foreach(f ${BAKED})
   get_filename_component(n ${f} NAME)
   list(APPEND PACK FILE ${f} maps/${n})
 endforeach()
+file(GLOB PICS "${CMAKE_SOURCE_DIR}/art/menu/*.bin")            # map picker pictures, made by tools/preview/menu.sh
+foreach(f ${PICS})
+  get_filename_component(n ${f} NAME)
+  list(APPEND PACK FILE ${f} maps/${n})
+endforeach()
+list(APPEND PACK FILE ${CMAKE_SOURCE_DIR}/tools/bake/voices/CREDITS.txt CREDITS.txt)
 
 vita_create_vpk(${PROJECT_NAME}.vpk ${VITA_TITLEID} eboot.bin
   VERSION ${VITA_VERSION}

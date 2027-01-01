@@ -33,11 +33,11 @@ static int unlz4(const unsigned char *s, int n, unsigned char *d, int max) {
 }
 /* the people, shaped on the build machine (maps/people.bin): part table, corners, indices */
 static int peopleLoad(Vert **pv, unsigned short **pi, int *nvv, int *ni) {
-    int h[5]; FILE *f = fopen(BK_DIR "/people.bin", "rb"); if (!f) return 0;
-    unsigned char *work = (unsigned char *)sbuf; int size = sizeof(sbuf), ok = fread(h, sizeof(h), 1, f) == 1 && h[0] == (int)BK_MAGIC && h[1] > 0 && h[2] > 0 && h[1] < 400000 && h[2] < 2000000;
+    int h[5]; Disk f = dopen(BK_DIR "/people.bin"); if (!DOK(f)) return 0;
+    unsigned char *work = (unsigned char *)sbuf; int size = sizeof(sbuf), ok = dread(f, h, sizeof(h)) && h[0] == (int)BK_MAGIC && h[1] > 0 && h[2] > 0 && h[1] < 400000 && h[2] < 2000000;
     int raw = ok ? (int)(sizeof(mesh) + h[1] * sizeof(Vert) + h[2] * 2) : 0;
-    ok = ok && h[3] == raw && h[4] > 0 && h[4] + raw < size && fread(work + size - h[4], 1, h[4], f) == (size_t)h[4];
-    fclose(f);
+    ok = ok && h[3] == raw && h[4] > 0 && h[4] + raw < size && dread(f, work + size - h[4], h[4]);
+    dclose(f);
     if (!ok || unlz4(work + size - h[4], h[4], work, raw) != raw) return 0;
     memcpy(mesh, work, sizeof(mesh)); *pv = (Vert *)(work + sizeof(mesh)); *pi = (unsigned short *)(*pv + h[1]); *nvv = h[1]; *ni = h[2];
     return 1;
@@ -59,18 +59,14 @@ static void bakedInit(void) {
 /* read one map; work needs to hold the packed file and its largest block side by side */
 static int bakedLoad(int m, unsigned char *work, int size) {
     bkOn = bkSky = 0; free(bkFloor); bkFloor = NULL;
-    char path[64]; snprintf(path, sizeof(path), BK_DIR "/m%02d.bin", m);
-    FILE *f = fopen(path, "rb"); if (!f) return 0;
-    BHead h; int total = 0, ok = fread(&h, sizeof(h), 1, f) == 1 && h.magic == BK_MAGIC && h.chunks > 0 && h.chunks <= 700;
-    for (int b = 0; ok && b < BK_BLOCKS; b++) { ok = h.packed[b] >= 0 && h.raw[b] >= 0 && h.packed[b] < size && h.raw[b] < size; total += h.packed[b]; }
-    if (ok) ok = total < size;
-    unsigned char *in = work + size - total;
-    if (ok) ok = fread(in, 1, total, f) == (size_t)total;
-    fclose(f);
-    if (!ok || h.raw[BK_MESH] != (int)(h.chunks * sizeof(BChunk) + h.verts * sizeof(BVert))) return 0;
+    BHead h; unsigned t = msNow(); tm.unpack = tm.send = 0;
+    unsigned char *in = fetch(m, &h, work, size);            /* often read already, while the picture was showing */
+    tm.read = msNow() - t; if (!in) return 0;
+    if (h.raw[BK_MESH] != (int)(h.chunks * sizeof(BChunk) + h.verts * sizeof(BVert))) return 0;
     for (int b = 0; b < BK_BLOCKS; b++) {
         if (!h.raw[b]) continue;
-        if (h.raw[b] > in - work || unlz4(in, h.packed[b], work, h.raw[b]) != h.raw[b]) return 0;
+        t = msNow(); if (h.raw[b] > in - work || unlz4(in, h.packed[b], work, h.raw[b]) != h.raw[b]) return 0;
+        tm.unpack += msNow() - t; t = msNow();
         in += h.packed[b];
         if (b == BK_MESH) {
             bkChunks = h.chunks; bkVerts = h.verts; memcpy(bkChunk, work, h.chunks * sizeof(BChunk));
@@ -98,7 +94,7 @@ static int bakedLoad(int m, unsigned char *work, int size) {
             for (int i = 0; i < BK_PROBE * 2; i++) memcpy(t + ((i / BK_PROBE) * 128 + i % BK_PROBE) * 128 * 4, bkProbe + i * BK_PROBE * 4, BK_PROBE * 4);
             glBindTexture(GL_TEXTURE_2D, bkTex[3]); glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 128, 256, 0, GL_RGBA, GL_UNSIGNED_BYTE, t); texSetup(GL_CLAMP_TO_EDGE, GL_LINEAR);
         }
-        sceGxmTransferFinish();
+        sceGxmTransferFinish(); tm.send += msNow() - t;
     }
     glBindTexture(GL_TEXTURE_2D, 0);
     return bkOn = 1;

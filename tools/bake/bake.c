@@ -488,6 +488,24 @@ static void people(const char *dir) {
     printf("people: %d corners, %d triangles, %.2f MB (%.2f unpacked)\n", n, ni / 3, h[4] / 1e6, raw / 1e6);
     free(pv); free(pi); free(d); free(z);
 }
+/* the recorded voices: tools/bake/voices/<group>_<name>.wav, 24 kHz 16-bit mono, packed into one file */
+#include <dirent.h>
+static int byName(const void *a, const void *b) { return strcmp(a, b); }
+static void voices(const char *dir) {
+    static char name[64][64]; static short pcm[2400000]; int n = 0, at = 0, head[2 + 64 * 2] = {BK_MAGIC}; struct dirent *e; DIR *d = opendir("tools/bake/voices"); if (!d) { perror("voices"); exit(1); }
+    while ((e = readdir(d))) if (strstr(e->d_name, ".wav") && n < 64) snprintf(name[n++], 64, "%.63s", e->d_name);
+    closedir(d); qsort(name, n, 64, byName); head[1] = n; char path[512];
+    for (int i = 0; i < n; i++) {
+        snprintf(path, sizeof(path), "tools/bake/voices/%s", name[i]); FILE *f = fopen(path, "rb"); unsigned char c[8]; int got = 0; if (!f) { perror(path); exit(1); }
+        fseek(f, 12, SEEK_SET);
+        while (fread(c, 8, 1, f) == 1) { int s = c[4] | c[5] << 8 | c[6] << 16 | c[7] << 24; if (!memcmp(c, "data", 4)) { got = s / 2; if (at + got > 2400000 || fread(pcm + at, 2, got, f) != (size_t)got) got = 0; break; } fseek(f, s + (s & 1), SEEK_CUR); }
+        fclose(f); if (!got) { fprintf(stderr, "bad voice %s\n", path); exit(1); }
+        head[2 + i * 2] = name[i][0] - '0'; head[3 + i * 2] = got; at += got;
+    }
+    snprintf(path, sizeof(path), "%s/voices.bin", dir); FILE *f = fopen(path, "wb"); if (!f) { perror(path); exit(1); }
+    fwrite(head, 4, 2 + n * 2, f); fwrite(pcm, 2, at, f); if (fclose(f)) { perror(path); exit(1); }
+    printf("voices: %d, %.2f MB\n", n, at * 2 / 1e6);
+}
 static void sounds(const char *dir) {
     makeAllSound(); char path[512]; snprintf(path, sizeof(path), "%s/sound.bin", dir); FILE *f = fopen(path, "wb"); if (!f) { perror(path); exit(1); }
     int h[6] = {BK_MAGIC}, all = 0; for (int i = 0; i < 5; i++) all += h[i + 1] = sndSize[i]; fwrite(h, sizeof(h), 1, f); for (int i = 0; i < 5; i++) fwrite(sndBlock[i], 1, sndSize[i], f); if (fclose(f)) { perror(path); exit(1); }
@@ -497,7 +515,7 @@ int main(int c, char **v) {
     if (c < 2) { fprintf(stderr, "usage: bake outdir [map|all] [quality]\n"); return 1; }
     float q = c > 3 ? atof(v[3]) : 1; hemi = (int)(96 * q); if (hemi < 8) hemi = 8;
     int one = c > 2 && strcmp(v[2], "all") ? atoi(v[2]) : -1;
-    if (one < 0 || one == 99) { people(v[1]); sounds(v[1]); }
+    if (one < 0 || one == 99) { people(v[1]); sounds(v[1]); voices(v[1]); }
     for (int m = 0; m < 19; m++) if (one < 0 || one == m) bake(m, v[1]);
     return 0;
 }

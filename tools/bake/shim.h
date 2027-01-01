@@ -21,6 +21,8 @@ typedef unsigned GLuint; typedef float GLfloat; typedef int SceUID; typedef unsi
 #define GL_UNSIGNED_SHORT 1
 #define GL_ELEMENT_ARRAY_BUFFER 2
 #define glDrawArrays(...) ((void)0)
+#define glDrawElements(...) ((void)0)
+#define sceGxmTransferFinish() ((void)0)
 #define glEnable(...) ((void)0)
 #define glEnableClientState(...) ((void)0)
 #define glFinish(...) ((void)0)

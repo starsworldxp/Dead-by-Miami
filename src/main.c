@@ -116,6 +116,8 @@ static volatile int engType;            /* 0 car/aircraft, 1 two-stroke, 2 four-
 static short snd[S_COUNT][SLEN];
 static struct { const short *d; volatile int pos; int n; float vol; } voice[20];    /* 0..11 short, the rest for longer sounds */
 static const short *ambP; static volatile float ambVol;
+/* recorded voices at 24 kHz: each has its own pitch, side and muffling */
+static struct { const short *d; volatile unsigned pos, end; unsigned step; float l, r, lp, z; } vox[10];
 
 static void playv(int id, float vol) {
     static int v;
@@ -288,8 +290,8 @@ static float bikeSample(int type, float rpmNow, float loadNow) {
     return y * (0.72f + 0.28f * load) * (t == 2 ? 1.12f : 1);
 }
 static int audioThread(SceSize args, void *argp) {
-    static short out[2][256];
-    int port = sceAudioOutOpenPort(SCE_AUDIO_OUT_PORT_TYPE_MAIN, 256, 48000, SCE_AUDIO_OUT_MODE_MONO);
+    static short out[2][512];
+    int port = sceAudioOutOpenPort(SCE_AUDIO_OUT_PORT_TYPE_MAIN, 256, 48000, SCE_AUDIO_OUT_MODE_STEREO);
     for (int b = 0;; b ^= 1) {
         for (int i = 0; i < 256; i++) {
             int mix = 0;
@@ -310,7 +312,14 @@ static int audioThread(SceSize args, void *argp) {
             if (ambP && av > 0.002f) { int k = ap >> 1, k1 = k + 1 < 288000 ? k + 1 : 0; mix += (ap & 1 ? (ambP[k] + ambP[k1]) / 2 : ambP[k]) * av; if (++ap >= 576000) ap = 0; }
             for (int v = 0; v < 20; v++)
                 if (voice[v].d && voice[v].pos < voice[v].n) mix += voice[v].d[voice[v].pos++] * voice[v].vol;
-            out[b][i] = mix > 32767 ? 32767 : (mix < -32768 ? -32768 : mix);
+            float vl = 0, vr = 0;
+            for (int v = 0; v < 10; v++) {
+                unsigned p = vox[v].pos; if (p >= vox[v].end) continue;
+                const short *d = vox[v].d + (p >> 12); float k = (p & 4095) / 4096.0f, x = d[0] + (d[1] - d[0]) * k;
+                vox[v].z += (x - vox[v].z) * vox[v].lp; vl += vox[v].z * vox[v].l; vr += vox[v].z * vox[v].r; vox[v].pos = p + vox[v].step;
+            }
+            int a = mix + (int)vl, c = mix + (int)vr;
+            out[b][i * 2] = a > 32767 ? 32767 : (a < -32768 ? -32768 : a); out[b][i * 2 + 1] = c > 32767 ? 32767 : (c < -32768 ? -32768 : c);
         }
         sceAudioOutOutput(port, out[b]);
     }
@@ -3939,15 +3948,20 @@ static const unsigned SKY[19][4] = {{RGB(255,150,110),RGB(187,110,98),RGB(97,57,
         {RGB(110,150,90),RGB(83,115,76),RGB(47,69,58),RGB(20,35,45)},
         {RGB(206,230,252),RGB(160,204,250),RGB(96,160,238),RGB(50,108,210)},
         {RGB(70,30,90),RGB(49,21,66),RGB(23,11,35),RGB(3,3,12)}};
+#include "bakefmt.h"
+#ifndef BK_DIR
+#define BK_DIR "app0:maps"
+#endif
+#include "disk.h"
 #ifndef BAKE
 #include "baked.h"
 #undef quad                       /* the Vita headers rename it */
 #endif
-static int loadN;                              /* counts map loads */
+static int loadN, loadedMap = -1;              /* counts map loads */
 static void load(int m, GLuint vbo) {
-    loadN++;
+    loadN++; loadedMap = m; unsigned t0 = msNow();
     map = mapId = m; memset(height, 0, sizeof(height)); memset(wallC, 0, sizeof(wallC)); memset(roofH, 0, sizeof(roofH)); memset(upB, 0, sizeof(upB)); memset(hole, 0, sizeof(hole)); memset(pane, 0, sizeof(pane)); roomN = 0; probe = 0;
-    buf = sbuf; cap = 900000; nv = shadN = spillN = chestN = liftN = carN = planeN = 0; memset(isBike, 0, sizeof(isBike));
+    buf = sbuf; cap = PRE_ROOM; nv = shadN = spillN = chestN = liftN = carN = planeN = 0; memset(isBike, 0, sizeof(isBike));
     forgeX = -100; glowN = 0; lavaN = 0; ownStart = 0; trainX = -999; minX = 0.5f; lampN = 0; clubX = clubZ = -1000; srand(7);
     startX = 52; startZ = 52;   /* Miami only */
     if (m == 0) { minX = -13.5f; city(); }
@@ -3980,8 +3994,8 @@ static void load(int m, GLuint vbo) {
 #ifdef BAKE
     return;
 #else
-    floorN = aboveN = 0;
-    glFinish();
+    floorN = aboveN = 0; cap = 900000;
+    glFinish(); tm.make = msNow() - t0;
     if (bakedLoad(m, (unsigned char *)sbuf, sizeof(sbuf))) { worldN = nv = shadN = 0; dressFloors(m); }   /* its shadows are in the light already */
     else { cornerShade(); dressFloors(m); splitWorld(); }
 #endif
@@ -3991,7 +4005,7 @@ static void load(int m, GLuint vbo) {
     glBindBuffer(GL_ARRAY_BUFFER, vbo);
     glBufferData(GL_ARRAY_BUFFER, nv * sizeof(Vert), sbuf, GL_STATIC_DRAW);
     glBindBuffer(GL_ARRAY_BUFFER, 0);
-    buf = dbuf; cap = 220000;
+    buf = dbuf; cap = 220000; tm.load = msNow() - t0;
 }
 static int blood;                       /* blood moon round */
 #ifndef BAKE
@@ -4604,11 +4618,15 @@ static void drawMenu(int pick) {
 #endif
 #include "undead.h"
 #ifndef BAKE
+#include "extras.h"
+#endif
+#ifndef BAKE
 int main(void) {
     vglInitExtended(0x100000, 960, 544, 0x1000000, SCE_GXM_MULTISAMPLE_4X);
     sceCtrlSetSamplingMode(SCE_CTRL_MODE_ANALOG);
 
-    makeAllSound(); ambP = ambS;
+    fullSpeed(); unsigned boot = msNow();
+    makeAllSound(); ambP = ambS; voicesLoad();
     SceUID th = sceKernelCreateThread("audio", audioThread, 0x10000100, 0x10000, 0, 0, NULL);
     sceKernelStartThread(th, 0, NULL);
     int gun = 0, paused = 0, choice = 0, mags[5], res[5];
@@ -4624,8 +4642,9 @@ int main(void) {
     GLuint vbo;
     glGenBuffers(1, &vbo);
     buildPeople();
-    bakedInit();
-    load(0, vbo);
+    bakedInit(); menuInit();
+    if (!menuOn) load(0, vbo);              /* no menu pictures: show the real map instead */
+    tm.boot = msNow() - boot;
     
     int menu = 1, pick = 0, drive = -1;
     const GLfloat fog[4] = {0.75f, 0.32f, 0.55f, 1};
@@ -4660,6 +4679,21 @@ int main(void) {
     SceUInt64 last = sceKernelGetProcessTimeWide();
 
     for (;;) {
+        if (menu && menuOn) {                   /* the map picker shows pictures, so flicking through it costs nothing */
+            SceCtrlData p; sceCtrlPeekBufferPositive(0, &p, 1); unsigned h = p.buttons & ~prev; prev = p.buttons;
+            SceUInt64 t = sceKernelGetProcessTimeWide(); float d = fminf((t - last) / 1000000.0f, 0.05f); last = t; clockT += d;
+            int step = h & SCE_CTRL_RIGHT ? 1 : (h & SCE_CTRL_LEFT ? MAPS - 1 : (h & SCE_CTRL_DOWN ? 10 : (h & SCE_CTRL_UP ? MAPS - 10 : 0)));
+            if (step) { pick = (pick + step) % MAPS; play(S_CLICK); }
+            int go = (h & (SCE_CTRL_CROSS | SCE_CTRL_START)) != 0;
+            music = engVol = 0; fsong = -1; ambVol = 0.35f;
+            menuDraw(pick, d, go && ids[pick] != loadedMap);
+#ifdef PREVIEW
+            PREVIEW(&px, &pz, &py, &yaw, &pitch, &menu, vbo);
+#endif
+            if (!go) continue;
+            if (ids[pick] != loadedMap) load(ids[pick], vbo);
+            menu = 0; restart = 1; last = sceKernelGetProcessTimeWide(); repReset();
+        }
         if (restart) {
             memset(zed, 0, sizeof(zed));
             px = startX; pz = startZ; drive = -1; health = 100; hurt = cool = reload = 0; spawnT = 3;
@@ -4671,7 +4705,7 @@ int main(void) {
             }
             streak = strikes = blood = 0; banner = 0; memset(upg, 0, sizeof(upg)); sprinting = 0; memset(part, 0, sizeof(part));
             riding = chair = 0; svx = svz = svy = 0;
-            static int barsFor = -1; if (barsFor != loadN) { barsFor = loadN; placeBars(); }
+            static int barsFor = -1; if (barsFor != loadN) { barsFor = loadN; unsigned t = msNow(); placeBars(); tm.bars = msNow() - t; }
             memset(perk, 0, sizeof(perk)); memset(own, 0, sizeof(own)); own[0] = 1; if (!fighting()) for (int i = 0; i < 5; i++) own[i] = 1;
             memset(drop, 0, sizeof(drop)); dropsLeft = 3; deadeye = cash = sayLeft = crateT = 0; calm = 0; crateMove(); knifeT = 0; kills = 0; showWave = 4.5f; if (fighting() && !menu) playl(L_START, 1);
             if (map == 99) { yaw = PI; pitch = 0; }
@@ -4683,6 +4717,7 @@ int main(void) {
         }
         SceUInt64 now = sceKernelGetProcessTimeWide();
         float dt = fminf((now - last) / 1000000.0f, 0.05f);
+        if (!menu && !paused && !dead) repFrame((now - last) / 1000.0f);
         last = now;
         clockT += dt;
         fps += (1.0f / fmaxf(dt, 0.001f) - fps) * 0.05f;
@@ -4720,19 +4755,21 @@ int main(void) {
             if (hit & SCE_CTRL_START) restart = 1;
         } else if (paused) {
             engVol = 0;
-            if (hit & SCE_CTRL_UP) choice = (choice + 6) % 7;
-            if (hit & SCE_CTRL_DOWN) choice = (choice + 1) % 7;
+            if (hit & SCE_CTRL_UP) choice = (choice + 7) % 8;
+            if (hit & SCE_CTRL_DOWN) choice = (choice + 1) % 8;
             if (choice == 2 && (hit & (SCE_CTRL_LEFT | SCE_CTRL_RIGHT | SCE_CTRL_CROSS))) blocky = !blocky;
             if (choice == 1 && (hit & (SCE_CTRL_LEFT | SCE_CTRL_RIGHT | SCE_CTRL_CROSS)))
                 skin = (skin + (hit & SCE_CTRL_LEFT ? 2 : 1)) % 3;
             if (choice == 3 && (hit & SCE_CTRL_LEFT) && fov > 56) fov -= 4;
             if (choice == 3 && (hit & SCE_CTRL_RIGHT) && fov < 96) fov += 4;
+            if (report && (hit & (SCE_CTRL_CIRCLE | SCE_CTRL_START | SCE_CTRL_CROSS))) { report = 0; hit = 0; }
             if (hit & SCE_CTRL_START) paused = 0;
             if (hit & SCE_CTRL_CROSS) {
                 if (choice == 0) paused = 0;
                 else if (choice == 4) restart = 1;
                 else if (choice == 5) { menu = 1; paused = 0; restart = 1; }
-                else if (choice == 6) break;
+                else if (choice == 6) { report = !report; if (report) repMake(loadedMap, wave, quality); }
+                else if (choice == 7) break;
             }
         } else if (hit & SCE_CTRL_START) { paused = 1; choice = 0; }
         else if (map == 6) { pinUpdate(pad.buttons, hit, dt); music = engVol = 0; }
@@ -5081,7 +5118,7 @@ int main(void) {
             if ((hit & SCE_CTRL_RIGHT) && knifeT <= 0 && drive < 0 && !fly && fighting()) {          /* knife: whoever is right in front */
                 knifeT = 0.55f; playl(L_KNIFE, 0.9f); Zombie *b = 0; float bd = 2.3f;
                 for (int i = 0; i < MAXZ; i++) { Zombie *e = &zed[i]; float dx = e->x - px, dz = e->z - pz, d = sqrtf(dx * dx + dz * dz) + 0.01f; if (e->hp > 0 && d < bd && fabsf(e->y - py) < 1.3f && (dx * fx + dz * fz) / d > 0.6f) { bd = d; b = e; } }
-                if (b) { b->hp -= deadeye > 0 ? 9999 : 8; b->hit = 0.1f; marker = 0.14f; playl(L_SPLAT, 1); emit(b->x, b->y + 1.3f, b->z, 14, 3, RGB(130,8,14), 9, 0.5f, 0.05f); score += pay(b->hp <= 0 ? 130 : 10); if (b->hp <= 0) b->die = DIE; }
+                if (b) { b->hp -= deadeye > 0 ? 9999 : 8; b->hit = 0.1f; marker = 0.14f; splat(); emit(b->x, b->y + 1.3f, b->z, 14, 3, RGB(130,8,14), 9, 0.5f, 0.05f); score += pay(b->hp <= 0 ? 130 : 10); if (b->hp <= 0) b->die = DIE; }
             }
             static const int magSize[5] = {30, 40, 100, 20, 1};
             static const float reloadTime[5] = {1.5f, 1.2f, 2.8f, 1.4f, 2.5f};
@@ -5136,7 +5173,8 @@ int main(void) {
                     best->hp -= deadeye > 0 ? 9999 : (head ? 3 : 1) * dmg[gun] * (upg[gun] ? 3 : 1); best->hit = 0.08f; marker = 0.12f; play(S_THWIP);
                     emit(px + dx * reach, 1.7f + py + dy * reach, pz + dz * reach, 7, 2.4f, RGB(130,8,14), 9, 0.5f, 0.045f);
                     score += pay(best->hp > 0 ? 10 : (head ? 100 : 60));
-                    if (best->hp <= 0) { best->die = DIE; if (gun < 3) res[gun] += 2; if (head) { playl(L_SPLAT, 1); emit(best->x, best->y + 1.75f, best->z, 30, 4.5f, RGB(150,10,16), 9, 0.8f, 0.07f); } }
+                    if (best->hp > 0 && rand() % 6 == 0) voiceAt(V_PAIN, best->x, best->y, best->z, px, py, pz, yaw, throatOf(best, best - zed), 0.9f);
+                    if (best->hp <= 0) { best->die = DIE; if (gun < 3) res[gun] += 2; if (head) { splat(); emit(best->x, best->y + 1.75f, best->z, 30, 4.5f, RGB(150,10,16), 9, 0.8f, 0.07f); } }
                 }
                 pitch += (gun == 2 ? 0.4f : (gun == 4 ? 1.8f : (gun ? 0.6f : 1.0f))) * (aim ? 0.004f : 0.01f);
             }
@@ -5147,7 +5185,7 @@ int main(void) {
                 Zombie *e = &zed[i];
                 if (e->hp <= 0 && e->counted != 1 && e->die > 0) {           /* neon burst on a kill */
                     int quiet = e->counted == 2; e->counted = 1; streak++; kills++;
-                    if (!quiet) { emit(e->x, e->y + 1.1f, e->z, 20, 3.4f, RGB(120,8,14), 9, 0.9f, 0.075f); emit(e->x, e->y + 1.2f, e->z, 8, 1.2f, RGB(255,150,40), -1.2f, 1.1f, 0.04f); maybeDrop(e->x, e->y, e->z); }
+                    if (!quiet) { emit(e->x, e->y + 1.1f, e->z, 20, 3.4f, RGB(120,8,14), 9, 0.9f, 0.075f); emit(e->x, e->y + 1.2f, e->z, 8, 1.2f, RGB(255,150,40), -1.2f, 1.1f, 0.04f); maybeDrop(e->x, e->y, e->z); if (rand() % 4) voiceAt(V_DEATH, e->x, e->y, e->z, px, py, pz, yaw, throatOf(e, i), 1); }
                     if (streak == 10) { streak = 0; strikes = 7; strikeT = 0.8f; banner = 2.5f; play(S_DING); }
                 }
             }
@@ -5155,7 +5193,7 @@ int main(void) {
                 float bite = zombiesUpdate(px, py, pz, dt, frame, (drive < 0 || fabsf(cars[drive].v) < 3) && !fly, &alive)   /* a parked car is no hiding place */;
                 if (bite > 0) {
                     float soak = fminf(shield, bite); shield -= soak; health -= bite - soak; streak = 0;
-                    hurt = 4; hitX = biteX; hitZ = biteZ; hitT = 1.2f; play(S_HURT); playl(L_BITE, 0.9f); pitch += frand(0.03f); yaw += frand(0.04f);
+                    hurt = 4; hitX = biteX; hitZ = biteZ; hitT = 1.2f; play(S_HURT); voiceAt(V_BITE, biteX, py, biteZ, px, py, pz, yaw, 1, 1.2f); pitch += frand(0.03f); yaw += frand(0.04f);
                 }
             }
             /* lava burns */
@@ -5196,9 +5234,7 @@ int main(void) {
             showWave -= dt;
             /* the dead are heard before they are seen */
             if (fighting() && (groanT -= dt) <= 0) {
-                float bd = 1e9f; for (int i = 0; i < MAXZ; i++) if (zed[i].hp > 0) { float dx = zed[i].x - px, dz = zed[i].z - pz, d = dx * dx + dz * dz; if (d < bd) bd = d; }
-                bd = sqrtf(bd); if (bd < 34) playl(L_GROAN1 + rand() % 4, 0.10f + 0.75f * (1 - bd / 34) * (1 - bd / 34));
-                groanT = (alive > 8 ? 0.8f : 1.5f) + rand() % 100 * 0.016f;
+                groanT = crowd(px, py, pz, yaw, alive);
             }
             if (health < 40 && (beatT -= dt) <= 0) { playl(L_HEART, 1); beatT = 0.5f + health * 0.012f; }
             ambVol = !fighting() ? 0 : (blood ? 0.9f : (calm > 0 ? 0.35f : 0.55f));
@@ -5765,15 +5801,16 @@ int main(void) {
             text(348, 300, 6, "PRESS START", white);
         }
         if (paused) {
-            const char *items[7] = {"RESUME", skin == 0 ? "< STANDARD >" : (skin == 1 ? "< GOLD >" : "< DIAMOND >"), blocky ? "< BLOCKY >" : "< REALISTIC >", "FOV", "RESTART", "MAPS", "QUIT"};
+            const char *items[8] = {"RESUME", skin == 0 ? "< STANDARD >" : (skin == 1 ? "< GOLD >" : "< DIAMOND >"), blocky ? "< BLOCKY >" : "< REALISTIC >", "FOV", "RESTART", "MAPS", "REPORT", "QUIT"};
             rect(0, 0, 960, 544, RGBA(12,4,35, choice == 1 || choice == 2 ? 70 : 190));
             text(366, 100, 10, "PAUSED", RGB(40,240,255));
-            for (int i = 0; i < 7; i++) {
-                if (i == choice) rect(340, 176 + i * 50, 280, 44, RGBA(255,40,170,200));
-                text(480 - (strlen(items[i]) * 20 - 5) / 2.0f, 186 + i * 50, 5, items[i], white);
-                if (i == 3) number(540, 186 + i * 50, 5, fov, white);
+            for (int i = 0; i < 8; i++) {
+                if (i == choice) rect(340, 160 + i * 46, 280, 40, RGBA(255,40,170,200));
+                text(480 - (strlen(items[i]) * 20 - 5) / 2.0f, 170 + i * 46, 5, items[i], white);
+                if (i == 3) number(540, 170 + i * 46, 5, fov, white);
             }
         }
+        if (paused && report) repDraw();
         if (menu) {
             nv = hudAt;
             drawMenu(pick);

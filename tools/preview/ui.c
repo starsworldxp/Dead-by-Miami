@@ -1,0 +1,59 @@
+/* build: gcc -DGAME='"x.c"'.  usage: harness outprefix shots.txt ; shot: name map x z py yawdeg pitchdeg flags(1=zombies,2=menu view) */
+#define _GNU_SOURCE
+#include <vitaGL.h>
+#include <EGL/egl.h>
+#include <EGL/eglext.h>
+#include <string.h>
+#include <time.h>
+#include <zlib.h>
+static unsigned long long rs=1;
+int pc_rand(void){rs=rs*6364136223846793005ULL+1;return (int)((rs>>32)&0x7fffffff);} void pc_srand(unsigned s){rs=s;}
+#include <stdlib.h>
+#define rand pc_rand
+#define srand pc_srand
+#define main game_main
+static void PC_HOOK(float*,float*,float*,float*,float*,int*,unsigned);
+#ifdef BK_DIR
+#define PREVIEW PC_HOOK
+#endif
+#define sceGxmTransferFinish() ((void)0)
+static int faceBase=-1;
+#define SHOWFACES if(faceBase>=0){int b=faceBase;pitch=-0.02f;yaw=0;for(int i=0;i<6;i++){Actor*a=addActor(b+i,px+(2.5f-i)*0.42f,py-0.06f,pz+1.15f,PI+0.5f*((i&1)?1:-0.2f),0);a->lod=0;}}
+#include GAME
+#undef main
+long st_v,st_d; static GLuint fbo,rb[2],rfb,rrb; static const char*outp,*shotf; static int shotI=-1,shotFr; static struct{char n[40];int m,fl;float x,z,y,a,p;}S_[200];static int nS; static int cur=-1;
+static unsigned long long clk; unsigned long long sceKernelGetProcessTimeWide(void){return clk+=getenv("FPS60")?16667:33333;}
+void sceCtrlSetSamplingMode(int a){}
+void gluPerspective(double f,double a,double n,double r){double t=n*tan(f*3.14159265358979/360);glFrustum(-t*a,t*a,-t,t,n,r);}
+void gluLookAt(double ex,double ey,double ez,double cx,double cy,double cz,double ux,double uy,double uz){
+ double f[3]={cx-ex,cy-ey,cz-ez},l=sqrt(f[0]*f[0]+f[1]*f[1]+f[2]*f[2]);for(int i=0;i<3;i++)f[i]/=l;
+ double s[3]={f[1]*uz-f[2]*uy,f[2]*ux-f[0]*uz,f[0]*uy-f[1]*ux};l=sqrt(s[0]*s[0]+s[1]*s[1]+s[2]*s[2]);for(int i=0;i<3;i++)s[i]/=l;
+ double u[3]={s[1]*f[2]-s[2]*f[1],s[2]*f[0]-s[0]*f[2],s[0]*f[1]-s[1]*f[0]};
+ double m[16]={s[0],u[0],-f[0],0,s[1],u[1],-f[1],0,s[2],u[2],-f[2],0,0,0,0,1};glMultMatrixd(m);glTranslated(-ex,-ey,-ez);}
+void vglInitExtended(int a,int w,int h,int b,int ms){
+ EGLDisplay d=((PFNEGLGETPLATFORMDISPLAYEXTPROC)eglGetProcAddress("eglGetPlatformDisplayEXT"))(EGL_PLATFORM_SURFACELESS_MESA,0,0);
+ eglInitialize(d,0,0);eglBindAPI(EGL_OPENGL_API);EGLContext c=eglCreateContext(d,0,EGL_NO_CONTEXT,0);
+ if(!eglMakeCurrent(d,EGL_NO_SURFACE,EGL_NO_SURFACE,c)){fprintf(stderr,"egl fail %x\n",eglGetError());exit(1);}
+ fprintf(stderr,"%s\n",glGetString(GL_RENDERER));
+ glGenFramebuffers(1,&fbo);glGenFramebuffers(1,&rfb);glGenRenderbuffers(2,rb);glGenRenderbuffers(1,&rrb);
+ glBindFramebuffer(GL_FRAMEBUFFER,rfb);glBindRenderbuffer(GL_RENDERBUFFER,rrb);glRenderbufferStorage(GL_RENDERBUFFER,GL_RGBA8,960,544);glFramebufferRenderbuffer(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_RENDERBUFFER,rrb);
+ glBindFramebuffer(GL_FRAMEBUFFER,fbo);glBindRenderbuffer(GL_RENDERBUFFER,rb[0]);glRenderbufferStorageMultisample(GL_RENDERBUFFER,4,GL_RGBA8,960,544);glFramebufferRenderbuffer(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_RENDERBUFFER,rb[0]);
+ glBindRenderbuffer(GL_RENDERBUFFER,rb[1]);glRenderbufferStorageMultisample(GL_RENDERBUFFER,4,GL_DEPTH24_STENCIL8,960,544);glFramebufferRenderbuffer(GL_FRAMEBUFFER,GL_DEPTH_STENCIL_ATTACHMENT,GL_RENDERBUFFER,rb[1]);
+ if(glCheckFramebufferStatus(GL_FRAMEBUFFER)!=GL_FRAMEBUFFER_COMPLETE){fprintf(stderr,"fbo\n");exit(1);} glViewport(0,0,w,h);glEnable(GL_DEPTH_TEST);
+ FILE*f=fopen(shotf,"r");while(fscanf(f,"%39s %d %f %f %f %f %f %d",S_[nS].n,&S_[nS].m,&S_[nS].x,&S_[nS].z,&S_[nS].y,&S_[nS].a,&S_[nS].p,&S_[nS].fl)==8)nS++;fclose(f);}
+static void wr32(unsigned char*p,unsigned v){p[0]=v>>24;p[1]=v>>16;p[2]=v>>8;p[3]=v;}
+static void chunk(FILE*f,const char*t,unsigned char*d,unsigned n){unsigned char b[4];wr32(b,n);fwrite(b,1,4,f);unsigned c=crc32(crc32(0,(void*)t,4),d,n);fwrite(t,1,4,f);fwrite(d,1,n,f);wr32(b,c);fwrite(b,1,4,f);}
+static void png(const char*n,int w,int h,unsigned char*px){unsigned char*r=malloc((w*3+1)*h);for(int y=0;y<h;y++){r[y*(w*3+1)]=0;for(int x=0;x<w;x++)memcpy(r+y*(w*3+1)+1+x*3,px+((h-1-y)*w+x)*4,3);}
+ uLongf z=compressBound((w*3+1)*h);unsigned char*o=malloc(z);compress2(o,&z,r,(w*3+1)*h,3);FILE*f=fopen(n,"wb");fwrite("\x89PNG\r\n\x1a\n",1,8,f);unsigned char H[13]={0};wr32(H,w);wr32(H+4,h);H[8]=8;H[9]=2;chunk(f,"IHDR",H,13);chunk(f,"IDAT",o,z);chunk(f,"IEND",o,0);fclose(f);free(r);free(o);}
+static void paths(void){static const float P[][4]={{72,20,0},{66,40,0},{64,48,0},{79,52,0},{72,60,0},{72,58,-3},{72,74,-3},{80,82,-3},{90,63,-3},{100,62,-3},{100,40,0},{44,90,0},{70,28,3.2},{78,40,3.2},{66,42,3.2},{76,48,3.2},{62,48,3.2},{58,80,3.2},{65,90,3.2},{75,93,3.2},{70,102,3.2},{86,103,3.2},{70,88,0},{70,101,0},{62,106,0},{72,126,0}};
+ pathfind(startX,0,startZ);for(int i=0;i<sizeof P/sizeof*P;i++){int l=layerAt(P[i][0],P[i][1],P[i][2]);fprintf(stderr,"%g,%g y%g: layer %d floor %.2f dist %d\n",P[i][0],P[i][1],P[i][2],l,floorL(P[i][0],P[i][1],l),flow[l][(int)P[i][0]][(int)P[i][1]]);}
+ int cnt=0;for(int l=0;l<2;l++)for(int i=0;i<G;i++)for(int j=0;j<G;j++)cnt+=flow[l][i][j]>0;fprintf(stderr,"cells %d\n",cnt);}
+/*FACES*/
+
+static int fr; static void grab(const char*n){static unsigned char px[960*544*4];glBindFramebuffer(GL_READ_FRAMEBUFFER,fbo);glBindFramebuffer(GL_DRAW_FRAMEBUFFER,rfb);glBlitFramebuffer(0,0,960,544,0,0,960,544,GL_COLOR_BUFFER_BIT,GL_NEAREST);glBindFramebuffer(GL_FRAMEBUFFER,rfb);glReadPixels(0,0,960,544,GL_RGBA,GL_UNSIGNED_BYTE,px);glBindFramebuffer(GL_FRAMEBUFFER,fbo);png(n,960,544,px);}
+static void PC_HOOK(float*a,float*b,float*c,float*d,float*e,int*m,unsigned v){}
+void sceCtrlPeekBufferPositive(int a,SceCtrlData*p,int n){memset(p,0,sizeof*p);p->lx=p->ly=p->rx=p->ry=128;
+ if(fr==20||fr==24)p->buttons=SCE_CTRL_RIGHT; if(fr==40)p->buttons=SCE_CTRL_CROSS; if(fr==200)p->buttons=SCE_CTRL_START; if(fr>=210&&fr<222&&fr%2==0)p->buttons=SCE_CTRL_DOWN; if(fr==230)p->buttons=SCE_CTRL_CROSS;if(fr==240)p->buttons=SCE_CTRL_CIRCLE;if(fr==246||fr==248||fr==250)p->buttons=0;
+ if(fr==250)p->buttons=SCE_CTRL_UP;if(fr==256)p->buttons=SCE_CTRL_CROSS;if(fr==270)p->buttons=SCE_CTRL_RIGHT;}
+void vglSwapBuffers(int a){int e=glGetError();if(e)printf("GL error %x frame %d\n",e,fr); if(fr==15)grab("t_menu0.png");if(fr==25)grab("t_menu1.png");if(fr==38)grab("t_menu2.png");if(fr==40)grab("t_load.png");if(fr==120)grab("t_play.png");if(fr==235){grab("t_rep.png");printf("%s\n",repText);}if(fr==244)grab("t_pause.png");if(fr==290){grab("t_back.png");printf("loads %d map %d vox %d\n",loadN,loadedMap,voxOn);exit(0);}fr++;}
+int main(int c,char**v){outp="";shotf="/dev/null";return game_main();}
