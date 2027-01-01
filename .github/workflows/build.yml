@@ -29,6 +29,6 @@ jobs:
       - name: Upload VPK
         uses: actions/upload-artifact@v6
         with:
-          name: vita-arena-vpk
+          name: miami-by-dead-vpk
           path: build/*.vpk
           if-no-files-found: error

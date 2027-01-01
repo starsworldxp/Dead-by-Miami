@@ -11,9 +11,9 @@ endif()
 project(DeadNite C CXX)
 include("$ENV{VITASDK}/share/vita.cmake" REQUIRED)
 
-set(VITA_APP_NAME "DeadNite")
-set(VITA_TITLEID  "DEADNITE1")
-set(VITA_VERSION  "01.00")
+set(VITA_APP_NAME "Miami by Dead")
+set(VITA_TITLEID  "DEADNITE1")          # kept from the old name, so updates replace the installed game
+set(VITA_VERSION  "01.05")
 
 set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -Wall -O2 -std=gnu11")
 
@@ -63,7 +63,12 @@ foreach(f ${PICS})
 endforeach()
 list(APPEND PACK FILE ${CMAKE_SOURCE_DIR}/tools/bake/voices/CREDITS.txt CREDITS.txt)
 
-vita_create_vpk(${PROJECT_NAME}.vpk ${VITA_TITLEID} eboot.bin
+# the bubble, the LiveArea page and the start-up picture: all 8 bit palette PNGs, or the Vita refuses to install
+foreach(f icon0.png pic0.png livearea/contents/bg0.png livearea/contents/startup.png livearea/contents/template.xml)
+  list(APPEND PACK FILE ${CMAKE_SOURCE_DIR}/sce_sys/${f} sce_sys/${f})
+endforeach()
+
+vita_create_vpk(MiamiByDead.vpk ${VITA_TITLEID} eboot.bin
   VERSION ${VITA_VERSION}
   NAME ${VITA_APP_NAME}
   ${PACK}
