@@ -11,6 +11,9 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
+      - name: Bake lighting, people and sounds
+        run: sh tools/bake/run.sh 0.3
+
       - name: Compile with VitaSDK
         run: |
           docker run --rm -v "$PWD:/workspace" -w /workspace vitasdk/vitasdk:2026.08 \

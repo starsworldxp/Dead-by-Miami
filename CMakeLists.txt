@@ -42,7 +42,20 @@ target_link_libraries(${PROJECT_NAME}
 
 vita_create_self(eboot.bin ${PROJECT_NAME} UNSAFE)
 
+# Lighting, people and sounds are worked out ahead of time by tools/bake (see tools/bake/run.sh) and packed as they are.
+# Without them the game still runs, but plainer and slower to start.
+file(GLOB BAKED "${CMAKE_SOURCE_DIR}/maps/*.bin")
+if(NOT BAKED)
+  message(WARNING "maps/ is empty: run tools/bake/run.sh first for baked lighting and quick loading")
+endif()
+set(PACK "")
+foreach(f ${BAKED})
+  get_filename_component(n ${f} NAME)
+  list(APPEND PACK FILE ${f} maps/${n})
+endforeach()
+
 vita_create_vpk(${PROJECT_NAME}.vpk ${VITA_TITLEID} eboot.bin
   VERSION ${VITA_VERSION}
   NAME ${VITA_APP_NAME}
+  ${PACK}
 )

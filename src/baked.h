@@ -1,0 +1,190 @@
+/* ====================== Baked light: read from maps/mNN.bin, never worked out on the Vita ======================
+ * tools/bake makes the files on the build machine. If one is missing the game simply uses its old plain look. */
+#include "bakefmt.h"
+#include <stdio.h>
+#ifndef BK_DIR
+#define BK_DIR "app0:maps"
+#endif
+static int bkOn, bkSky, bkChunks, bkVerts, bkTinted;
+static GLuint bkVbo, bkNear, bkDyn, bkDome, bkTex[4];          /* textures: floor, wall, sky, character light */
+static BChunk bkChunk[700];
+static BVert *bkFloor;                                         /* floor kept in memory for the mirror's see-through edges */
+static unsigned char bkProbe[BK_PROBE * BK_PROBE * 2 * 4];
+#define DOMEA 32
+#define DOMEE 12
+
+static int unlz4(const unsigned char *s, int n, unsigned char *d, int max) {
+    const unsigned char *e = s + n; unsigned char *o = d, *oe = d + max;
+    while (s < e) {
+        int t = *s++, l = t >> 4, b;
+        if (l == 15) do { if (s >= e) return -1; b = *s++; l += b; } while (b == 255);
+        if (l > e - s || l > oe - o) return -1;
+        memcpy(o, s, l); o += l; s += l;
+        if (s >= e) break;
+        if (e - s < 2) return -1;
+        int back = s[0] | s[1] << 8; s += 2; l = t & 15;
+        if (l == 15) do { if (s >= e) return -1; b = *s++; l += b; } while (b == 255);
+        l += 4;
+        if (!back || back > o - d || l > oe - o) return -1;
+        const unsigned char *m = o - back;
+        if (back >= l) { memcpy(o, m, l); o += l; } else while (l--) *o++ = *m++;
+    }
+    return o - d;
+}
+/* the people, shaped on the build machine (maps/people.bin): part table, corners, indices */
+static int peopleLoad(Vert **pv, unsigned short **pi, int *nvv, int *ni) {
+    int h[5]; FILE *f = fopen(BK_DIR "/people.bin", "rb"); if (!f) return 0;
+    unsigned char *work = (unsigned char *)sbuf; int size = sizeof(sbuf), ok = fread(h, sizeof(h), 1, f) == 1 && h[0] == (int)BK_MAGIC && h[1] > 0 && h[2] > 0 && h[1] < 400000 && h[2] < 2000000;
+    int raw = ok ? (int)(sizeof(mesh) + h[1] * sizeof(Vert) + h[2] * 2) : 0;
+    ok = ok && h[3] == raw && h[4] > 0 && h[4] + raw < size && fread(work + size - h[4], 1, h[4], f) == (size_t)h[4];
+    fclose(f);
+    if (!ok || unlz4(work + size - h[4], h[4], work, raw) != raw) return 0;
+    memcpy(mesh, work, sizeof(mesh)); *pv = (Vert *)(work + sizeof(mesh)); *pi = (unsigned short *)(*pv + h[1]); *nvv = h[1]; *ni = h[2];
+    return 1;
+}
+static void texSetup(int wrap, int min) {
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, wrap); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, min); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+}
+static void bakedInit(void) {
+    glGenBuffers(1, &bkVbo); glGenBuffers(1, &bkNear); glGenBuffers(1, &bkDyn); glGenBuffers(1, &bkDome); glGenTextures(4, bkTex);
+    static BVert dome[DOMEA * DOMEE * 4]; int n = 0;
+    for (int i = 0; i < DOMEA; i++) for (int j = 0; j < DOMEE; j++) for (int k = 0; k < 4; k++) {
+        float u = (float)(i + (k == 1 || k == 2)) / DOMEA, v = (float)(j + (k >= 2)) / DOMEE; v *= v * 0.5f + 0.5f;
+        float a = u * 2 * PI, e = (-6 + 96 * v) * PI / 180;
+        BVert b = {cosf(a) * cosf(e) * 300, sinf(e) * 300, sinf(a) * cosf(e) * 300, 0xFFFFFFFFu, u * BK_UV, v * BK_UV}; dome[n++] = b;
+    }
+    glBindBuffer(GL_ARRAY_BUFFER, bkDome); glBufferData(GL_ARRAY_BUFFER, sizeof(dome), dome, GL_STATIC_DRAW); glBindBuffer(GL_ARRAY_BUFFER, 0);
+}
+/* read one map; work needs to hold the packed file and its largest block side by side */
+static int bakedLoad(int m, unsigned char *work, int size) {
+    bkOn = bkSky = 0; free(bkFloor); bkFloor = NULL;
+    char path[64]; snprintf(path, sizeof(path), BK_DIR "/m%02d.bin", m);
+    FILE *f = fopen(path, "rb"); if (!f) return 0;
+    BHead h; int total = 0, ok = fread(&h, sizeof(h), 1, f) == 1 && h.magic == BK_MAGIC && h.chunks > 0 && h.chunks <= 700;
+    for (int b = 0; ok && b < BK_BLOCKS; b++) { ok = h.packed[b] >= 0 && h.raw[b] >= 0 && h.packed[b] < size && h.raw[b] < size; total += h.packed[b]; }
+    if (ok) ok = total < size;
+    unsigned char *in = work + size - total;
+    if (ok) ok = fread(in, 1, total, f) == (size_t)total;
+    fclose(f);
+    if (!ok || h.raw[BK_MESH] != (int)(h.chunks * sizeof(BChunk) + h.verts * sizeof(BVert))) return 0;
+    for (int b = 0; b < BK_BLOCKS; b++) {
+        if (!h.raw[b]) continue;
+        if (h.raw[b] > in - work || unlz4(in, h.packed[b], work, h.raw[b]) != h.raw[b]) return 0;
+        in += h.packed[b];
+        if (b == BK_MESH) {
+            bkChunks = h.chunks; bkVerts = h.verts; memcpy(bkChunk, work, h.chunks * sizeof(BChunk));
+            const unsigned char *v = work + h.chunks * sizeof(BChunk); int floorV = 0;
+            for (int i = 0; i < bkChunks; i++) if (bkChunk[i].layer == 0) floorV = bkChunk[i].first + bkChunk[i].count;      /* floor chunks come first */
+            bkFloor = malloc((floorV + 1) * sizeof(BVert)); if (!bkFloor) return 0;
+            memcpy(bkFloor, v, floorV * sizeof(BVert));
+            glBindBuffer(GL_ARRAY_BUFFER, bkVbo); glBufferData(GL_ARRAY_BUFFER, h.verts * sizeof(BVert), v, GL_STATIC_DRAW); glBindBuffer(GL_ARRAY_BUFFER, 0);
+        } else if (b == BK_FLOOR || b == BK_WALL) {
+            int mips = b == BK_FLOOR ? BK_MIPS : 1; const unsigned char *p = work;
+            glBindTexture(GL_TEXTURE_2D, bkTex[b - BK_FLOOR]);
+            for (int k = 0; k < mips; k++) {
+                int w = BK_TEX >> k; glCompressedTexImage2D(GL_TEXTURE_2D, k, GL_COMPRESSED_RGB_S3TC_DXT1_EXT, w, w, 0, w * w / 2, p); p += w * w / 2;
+                sceGxmTransferFinish();                        /* each level must land before the next one grows the texture */
+            }
+#ifdef GL_TEXTURE_MAX_LEVEL                          /* vitaGL counts the levels by itself */
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, mips - 1);
+#endif
+            texSetup(GL_CLAMP_TO_EDGE, mips > 1 ? GL_LINEAR_MIPMAP_LINEAR : GL_LINEAR);
+        } else if (b == BK_SKY) {
+            glBindTexture(GL_TEXTURE_2D, bkTex[2]); glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, BK_SKYW, BK_SKYH, 0, GL_RGBA, GL_UNSIGNED_BYTE, work); texSetup(GL_REPEAT, GL_LINEAR); bkSky = 1;
+        } else {
+            memcpy(bkProbe, work, sizeof(bkProbe));
+            unsigned char *t = work + sizeof(bkProbe); memset(t, 255, 128 * 256 * 4);      /* two storeys, one above the other */
+            for (int i = 0; i < BK_PROBE * 2; i++) memcpy(t + ((i / BK_PROBE) * 128 + i % BK_PROBE) * 128 * 4, bkProbe + i * BK_PROBE * 4, BK_PROBE * 4);
+            glBindTexture(GL_TEXTURE_2D, bkTex[3]); glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 128, 256, 0, GL_RGBA, GL_UNSIGNED_BYTE, t); texSetup(GL_CLAMP_TO_EDGE, GL_LINEAR);
+        }
+        sceGxmTransferFinish();
+    }
+    glBindTexture(GL_TEXTURE_2D, 0);
+    return bkOn = 1;
+}
+/* ---- what the camera can see ---- */
+static float bkPlane[5][4];
+static void bakedView(void) {
+    float p[16], v[16], m[16]; glGetFloatv(GL_PROJECTION_MATRIX, p); glGetFloatv(GL_MODELVIEW_MATRIX, v);
+    for (int c = 0; c < 4; c++) for (int r = 0; r < 4; r++) { m[c * 4 + r] = 0; for (int k = 0; k < 4; k++) m[c * 4 + r] += p[k * 4 + r] * v[c * 4 + k]; }
+    for (int i = 0; i < 5; i++) for (int c = 0; c < 4; c++) bkPlane[i][c] = m[c * 4 + 3] + (i & 1 ? -1 : 1) * m[c * 4 + i / 2];   /* left right bottom top near */
+}
+static int seen(const BChunk *c, int flip) {
+    float lo = flip ? -c->hi[1] : c->lo[1], hi = flip ? -c->lo[1] : c->hi[1];
+    for (int i = 0; i < 5; i++) {
+        const float *p = bkPlane[i];
+        if (p[0] * (p[0] > 0 ? c->hi[0] : c->lo[0]) + p[1] * (p[1] > 0 ? hi : lo) + p[2] * (p[2] > 0 ? c->hi[2] : c->lo[2]) + p[3] < 0) return 0;
+    }
+    return 1;
+}
+static void bakedTex(int t) {                                  /* -1: plain drawing again */
+    if (t < 0) { glDisableClientState(GL_TEXTURE_COORD_ARRAY); glDisable(GL_TEXTURE_2D); return; }
+    glEnable(GL_TEXTURE_2D); glBindTexture(GL_TEXTURE_2D, bkTex[t]); glEnableClientState(GL_TEXTURE_COORD_ARRAY);
+    glMatrixMode(GL_TEXTURE); glLoadIdentity(); glScalef(1.0f / BK_UV, 1.0f / BK_UV, 1); glMatrixMode(GL_MODELVIEW);
+}
+static void quads(GLuint vbo, int first, int count) {
+    glBindBuffer(GL_ARRAY_BUFFER, vbo);
+    for (; count > 0; first += 28000, count -= 28000) {
+        size_t at = first * sizeof(BVert);
+        glVertexPointer(3, GL_FLOAT, sizeof(BVert), (const void *)at);
+        glColorPointer(4, GL_UNSIGNED_BYTE, sizeof(BVert), (const void *)(at + offsetof(BVert, c)));
+        glTexCoordPointer(2, GL_SHORT, sizeof(BVert), (const void *)(at + offsetof(BVert, u)));
+        glDrawArrays(GL_QUADS, 0, count > 28000 ? 28000 : count);
+    }
+    glBindBuffer(GL_ARRAY_BUFFER, 0);
+}
+static void bakedLayer(int layer, int flip) {
+    int first = 0, count = 0;
+    bakedTex(layer ? 1 : 0);
+    for (int i = 0; i < bkChunks; i++) {
+        const BChunk *c = &bkChunk[i];
+        if (c->layer != layer || !seen(c, flip)) continue;
+        if (count && c->first == first + count) { count += c->count; continue; }
+        if (count) quads(bkVbo, first, count);
+        first = c->first; count = c->count;
+    }
+    if (count) quads(bkVbo, first, count);
+    bakedTex(-1);
+}
+/* the glossy floor, see-through so the flipped world shows, more so further away */
+static void bakedGloss(float px, float pz, float gloss) {
+    static BVert near_[140000]; int n = 0;
+    for (int i = 0; i < bkChunks; i++) {
+        const BChunk *c = &bkChunk[i];
+        if (c->layer || !seen(c, 0) || n + c->count > 140000) continue;
+        float k = gloss * 255;
+        for (int j = c->first; j < c->first + c->count; j++) {
+            BVert v = bkFloor[j]; float dx = v.x - px, dz = v.z - pz, d = (dx * dx + dz * dz) * (1 / 676.0f);
+            v.c = (v.c & 0xFFFFFF) | (unsigned)(255 - k * (0.55f + 0.75f * (d < 1 ? d : 1))) << 24; near_[n++] = v;
+        }
+    }
+    if (!n) return;
+    glBindBuffer(GL_ARRAY_BUFFER, bkNear); glBufferData(GL_ARRAY_BUFFER, n * sizeof(BVert), near_, GL_DYNAMIC_DRAW);
+    glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
+    quads(bkNear, 0, n);
+    glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+    glDepthFunc(GL_LEQUAL); glEnable(GL_BLEND); glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    bakedTex(0); quads(bkNear, 0, n); bakedTex(-1);
+    glDisable(GL_BLEND); glDepthFunc(GL_LESS);
+}
+static void bakedSky(float x, float z) {                       /* call with fog and depth writes off */
+    glPushMatrix(); glTranslatef(x, 0, z); bakedTex(2); quads(bkDome, 0, DOMEA * DOMEE * 4); bakedTex(-1); glPopMatrix();
+}
+/* ---- light falling on things that move ---- */
+static int storey(float x, float y, float z) {
+    int i = (int)x, j = (int)z; return i >= 0 && j >= 0 && i < G && j < G && roofH[i][j] > 0 && y > roofH[i][j] - 1;
+}
+static void bakedTint(Vert *v, int from, int to, float x, float y, float z) {
+    if (!bkOn) return;
+    float u = fminf(BK_PROBE - 1.001f, fmaxf(0, x / 2 - 0.5f)), w = fminf(BK_PROBE - 1.001f, fmaxf(0, z / 2 - 0.5f)); int i = (int)u, j = (int)w, k[3]; u -= i; w -= j;
+    const unsigned char *p = bkProbe + ((storey(x, y, z) * BK_PROBE + j) * BK_PROBE + i) * 4, *q = p + BK_PROBE * 4;
+    for (int c = 0; c < 3; c++) k[c] = (int)((p[c] * (1 - u) + p[c + 4] * u) * (1 - w) + (q[c] * (1 - u) + q[c + 4] * u) * w) + 1;
+    for (int n = from; n < to; n++) { unsigned c = v[n].c; v[n].c = (c & 0xFF000000u) | ((c & 255) * k[0] >> 8) | ((c >> 8 & 255) * k[1] >> 8) << 8 | ((c >> 16 & 255) * k[2] >> 8) << 16; }
+}
+static void actorLight(float x, float y, float z) {            /* the whole mesh reads one spot of the character light texture */
+    if (!bkTinted) return;
+    glMatrixMode(GL_TEXTURE); glLoadIdentity();
+    glTranslatef(fminf(BK_PROBE, fmaxf(0.5f, x / 2)) / 128, (fminf(BK_PROBE - 0.5f, fmaxf(0.5f, z / 2)) + storey(x, y, z) * 128) / 256, 0); glScalef(0, 0, 0);
+    glMatrixMode(GL_MODELVIEW);
+}
