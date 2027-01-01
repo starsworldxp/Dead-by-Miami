@@ -23,7 +23,7 @@ Build: [![Build VPK](https://github.com/starsworldxp/Miami-by-Dead/actions/workf
 | | |
 |:-:|:-:|
 | <img src="./art/readme/miami.jpg" alt="Miami at sunset" width="400"/> | <img src="./art/readme/high_tide.jpg" alt="High Tide, aboard the yacht" width="400"/> |
-| <img src="./art/readme/splash_street.jpg" alt="Splash Street" width="400"/> | <img src="./art/readme/maps.jpg" alt="Choosing a map" width="400"/> |
+| <img src="./art/readme/neon_alley.jpg" alt="Neon Alley" width="400"/> | <img src="./art/readme/maps.jpg" alt="Choosing a map" width="400"/> |
 
 <sub>Pictures taken from the game's PC preview.</sub>
 
