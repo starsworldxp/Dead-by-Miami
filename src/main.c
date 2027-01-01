@@ -60,6 +60,7 @@ static float ox, oz, oc = 1, os, tall = 1; /* model transform */
 /* ---------- Sound: synthesized at startup, mixed on its own thread ---------- */
 enum { S_RIFLE, S_MP7, S_HURT, S_CLICK, S_BOOM, S_GULP, S_DING, S_RELOAD, S_THWIP, S_HORN, S_COUNT };
 #define SLEN 48000                      /* 1 s at 48 kHz */
+static volatile int beatAt;             /* where the club track has got to */
 static volatile float music, tone = 0.05f; /* club loudness and muffling */
 #define BEAT 21654                        /* 133 bpm */
 #define BEATS 32
@@ -296,8 +297,8 @@ static int audioThread(SceSize args, void *argp) {
     for (int b = 0;; b ^= 1) {
         for (int i = 0; i < 256; i++) {
             int mix = 0;
-            static int mp; static float lp;
-            lp += ((track ? alt[track - 1][mp % (BEAT * 8)] : mus[mp]) - lp) * tone; mp = (mp + 1) % (BEAT * BEATS);
+            static float lp;
+            int mp = beatAt; lp += ((track ? alt[track - 1][mp % (BEAT * 8)] : mus[mp]) - lp) * tone; beatAt = (mp + 1) % (BEAT * BEATS);
             mix += lp * music;
             static unsigned sn;
             if (fsong >= 0) mix += songSample(fsong, sn++) * 25000;
@@ -4528,7 +4529,8 @@ static int explode(float x, float y, float z, float r, int power) {   /* returns
 
 /* ---------- Gun skins: each face is split into small shimmering facets ---------- */
 static int skin;                        /* 0 steel, 1 gold, 2 diamond */
-static int upg[5];
+#define GUNS 6                          /* 5 is the pistol */
+static int upg[GUNS];
 static int near_forge(float x, float z) { return (x - forgeX) * (x - forgeX) + (z - forgeZ) * (z - forgeZ) < 9; }
 static void skinBox(float x, float y, float z, float hx, float hy, float hz, unsigned base) {
     box(x, y, z, hx, hy, hz, base);
@@ -4581,6 +4583,9 @@ static void tri2(float ax, float ay, float bx, float by, float cx, float cy, uns
 static void dot(float x, float y, float r, unsigned c) {
     for (int i = 0; i < 10; i++) { float a = i * PI / 5, b = a + PI / 5; tri2(x, y, x + cosf(a) * r, y + sinf(a) * r, x + cosf(b) * r, y + sinf(b) * r, c); }
 }
+static void disk(float x, float y, float r, unsigned c) {        /* smooth: one fan, nothing overlaps */
+    for (int i = 0; i < 40; i++) { float a = i * PI / 20, b = a + PI / 20; tri2(x, y, x + cosf(a) * r, y + sinf(a) * r, x + cosf(b) * r, y + sinf(b) * r, c); }
+}
 /* each icon lives in an 88 x 62 tile */
 static void icon(int m, float x, float y) {
     static const unsigned back[MAPS] = {RGB(240,110,130), RGB(90,30,35), RGB(90,180,240), RGB(150,170,215), RGB(235,180,120), RGB(215,125,80), RGB(120,100,185),
@@ -4632,6 +4637,7 @@ static void drawMenu(int pick) {
 #endif
 #include "undead.h"
 #ifndef BAKE
+#include "vita.h"
 #include "extras.h"
 #endif
 #ifndef BAKE
@@ -4640,16 +4646,17 @@ int main(void) {
     sceCtrlSetSamplingMode(SCE_CTRL_MODE_ANALOG);
 
     fullSpeed(); unsigned boot = msNow();
+    saveRead(); skin = sav.skin; blocky = sav.blocky; mirrorOn = sav.mirror; hiscore = sav.pinball; vitaStart(); frameLock(sav.steady);
     makeAllSound(); ambP = ambS; voicesLoad();
     SceUID th = sceKernelCreateThread("audio", audioThread, 0x10000100, 0x10000, 0, 0, NULL);
     sceKernelStartThread(th, 0, NULL);
-    int gun = 0, paused = 0, choice = 0, mags[5], res[5];
+    int gun = 0, paused = 0, choice = 0, mags[GUNS], res[GUNS];
     float hitX = 0, hitZ = 0, hitT = 0;     /* where the last damage came from */
     int sprinting = 0;
     float shield = 0, gx3 = 0, gy3 = 0, gz3 = 0, vx3 = 0, vy3 = 0, vz3 = 0, fuse = 0;
     float ride = 0; int up = 0, at = -1;
     int fly = 0; float hx = -7, hy = 0, hz = 60, hyaw = 0, rotor = 0, bombT = 0;
-    int carFP = 0, fov = 68; float lookA = 0, lookP = 0, moveA = 0;
+    int carFP = 0, fov = sav.fov; float lookA = 0, lookP = 0, moveA = 0;
     int pn = 0, gear = 1, riding = 0, chair = 0; int streak = 0, strikes = 0; float strikeT = 0, banner = 0, showT = 0; float svx = 0, svz = 0, svy = 0, spin = 0;
     int meds = 1, nades = 2, near = -1, lastWave = 1, nearBar = -1, kills = 0;
     float calm = 0, showWave = 4.5f, knifeT = 0, groanT = 2, beatT = 0;
@@ -4697,8 +4704,12 @@ int main(void) {
             SceCtrlData p; sceCtrlPeekBufferPositive(0, &p, 1); unsigned h = p.buttons & ~prev; prev = p.buttons;
             SceUInt64 t = sceKernelGetProcessTimeWide(); float d = fminf((t - last) / 1000000.0f, 0.05f); last = t; clockT += d;
             int step = h & SCE_CTRL_RIGHT ? 1 : (h & SCE_CTRL_LEFT ? MAPS - 1 : (h & SCE_CTRL_DOWN ? 10 : (h & SCE_CTRL_UP ? MAPS - 10 : 0)));
+            int go = 0; vitaTouch(clockT);
+            if (report) { if (h & (SCE_CTRL_CROSS | SCE_CTRL_CIRCLE | SCE_CTRL_START) || tapped) report = 0; step = 0; h = 0; tapped = 0; }
+            if (tapped && tapY >= 396) { int c = (tapX - 12) / 94, t = c + (tapY >= 466 ? 10 : 0); if (c >= 0 && c < 10 && t < MAPS) { if (t == pick) go = 1; else { pick = t; play(S_CLICK); } } }      /* tap a tile to see it, again to play */
             if (step) { pick = (pick + step) % MAPS; play(S_CLICK); }
-            int go = (h & (SCE_CTRL_CROSS | SCE_CTRL_START)) != 0;
+            if (h & (SCE_CTRL_CROSS | SCE_CTRL_START)) go = 1;
+            if (h & SCE_CTRL_SELECT) { int m = ids[pick]; if (m != 6 && m != 9) { go = 1; speedT = BENCH_T; memset(rep, 0, sizeof(rep)); } }
             music = engVol = 0; fsong = -1; ambVol = 0.35f;
             menuDraw(pick, d, go && ids[pick] != loadedMap);
 #ifdef PREVIEW
@@ -4706,7 +4717,7 @@ int main(void) {
 #endif
             if (!go) continue;
             if (ids[pick] != loadedMap) load(ids[pick], vbo);
-            menu = 0; restart = 1; last = sceKernelGetProcessTimeWide(); repReset();
+            menu = 0; restart = 1; last = sceKernelGetProcessTimeWide(); if (!speedT) repReset();
         }
         if (restart) {
             memset(zed, 0, sizeof(zed));
@@ -4720,26 +4731,28 @@ int main(void) {
             streak = strikes = blood = 0; banner = 0; memset(upg, 0, sizeof(upg)); sprinting = 0; memset(part, 0, sizeof(part));
             riding = chair = 0; svx = svz = svy = 0;
             static int barsFor = -1; if (barsFor != loadN) { barsFor = loadN; unsigned t = msNow(); placeBars(); tm.bars = msNow() - t; }
-            memset(perk, 0, sizeof(perk)); memset(own, 0, sizeof(own)); own[0] = 1; if (!fighting()) for (int i = 0; i < 5; i++) own[i] = 1;
-            memset(drop, 0, sizeof(drop)); dropsLeft = 3; deadeye = cash = sayLeft = crateT = 0; calm = 0; crateMove(); knifeT = 0; kills = 0; showWave = 4.5f; if (fighting() && !menu) playl(L_START, 1);
+            memset(perk, 0, sizeof(perk)); memset(own, 0, sizeof(own)); if (sav.loaded || !fighting()) for (int i = 0; i < 5; i++) own[i] = 1; else own[5] = 1;
+            memset(drop, 0, sizeof(drop)); heat = vice = 0; dropsLeft = 3; deadeye = cash = sayLeft = crateT = 0; calm = 0; crateMove(); knifeT = 0; kills = 0; showWave = 4.5f; if (fighting() && !menu) playl(L_START, 1);
             if (map == 99) { yaw = PI; pitch = 0; }
             fly = 0; hy = 0; hyaw = 0; ride = 0; shield = 0;
             hx = map == 0 ? -7 : -999; hz = map == 0 ? 60 : (map == 1 ? 94 : 103); meds = 1; nades = 2; fuse = boom = 0; py = 0; lastWave = 1;
-            mags[0] = 30; res[0] = 150; mags[1] = 40; res[1] = 240; mags[2] = 100; res[2] = 300; mags[3] = 20; res[3] = 80; mags[4] = 1; res[4] = 6;
-            gun = paused = 0; hitT = 0; wave = 1; left = map == 6 || map == 9 ? 0 : roundSize(1); score = fighting() ? 500 : 0; dead = restart = 0;
+            mags[0] = 30; res[0] = 150; mags[5] = 12; res[5] = 84; mags[1] = 40; res[1] = 240; mags[2] = 100; res[2] = 300; mags[3] = 20; res[3] = 80; mags[4] = 1; res[4] = 6;
+            gun = own[0] ? 0 : 5; paused = 0; hitT = 0; wave = 1; left = map == 6 || map == 9 ? 0 : roundSize(1); score = fighting() ? 500 : 0; dead = restart = 0;
             pathfind(px, py, pz); pinReset();
         }
         SceUInt64 now = sceKernelGetProcessTimeWide();
-        float dt = fminf((now - last) / 1000000.0f, 0.05f);
-        if (!menu && !paused && !dead) repFrame((now - last) / 1000.0f);
+        float raw = (now - last) / 1000.0f, dt = evenStep(raw);
+        if (!menu && !paused && !dead) repFrame(raw);
+        mark(-1);
         last = now;
         clockT += dt;
-        fps += (1.0f / fmaxf(dt, 0.001f) - fps) * 0.05f;
+        fps += (1000.0f / fmaxf(raw, 1) - fps) * 0.05f;
         quality = fminf(1, fmaxf(0.2f, quality + (fps < 27 ? -0.5f : (fps > 29 ? 0.15f : 0)) * dt));
 
         SceCtrlData pad;
         sceCtrlPeekBufferPositive(0, &pad, 1);
         unsigned hit = pad.buttons & ~prev;
+        vitaTouch(clockT); if (!paused && !dead && !menu && !speedT) hit |= tapButtons();
         if (paused || dead) music = 0;
         if (menu || paused || dead) ambVol = menu ? 0.35f : 0.2f;
         static int fsel;
@@ -4767,24 +4780,38 @@ int main(void) {
         } else if (dead) {
             engVol = 0;
             if (hit & SCE_CTRL_START) restart = 1;
+            if (hit & SCE_CTRL_CIRCLE) { menu = restart = 1; prev = pad.buttons; }
+        } else if (speedT > 0) {                     /* speed test: the same turn on the spot among 24 of them, old drawing and new by turns */
+            float t = BENCH_T - speedT; int leg = (int)(t / BENCH_LEG), step_ = frame++; float u = t - leg * BENCH_LEG;
+            speedT -= dt; opt = leg & 1; repOn = u > 0.6f ? opt : -1; engVol = music = 0;
+            px = startX; pz = startZ; probe = 0; py = under(px, pz); yaw = u * 2 * PI / BENCH_LEG; pitch = -0.04f; gun = 0; showWave = calm = 0; health = 100;
+            for (int i = 0; i < 24; i++) { Zombie *e = &zed[i]; float d = 4 + i * 1.1f, o = i * 2.399f; e->x = fmaxf(1, fminf(142, px + sinf(o) * d)); e->z = fmaxf(1, fminf(142, pz + cosf(o) * d)); e->y = py; e->yaw = o + PI; e->hp = 5; e->t = u + i; e->rise = 0; }
+            if (!opt) { if (step_ % 10 == 0) pathfind(px, py, pz); } else { pathStart(px + sinf(yaw) * 2, py, pz + cosf(yaw) * 2); pathStep(2600); }
+            if (speedT <= 0 || (hit & SCE_CTRL_START)) { int done = speedT <= 0; speedT = 0; opt = 1; repOn = 2; memset(zed, 0, sizeof(zed)); menu = restart = 1; if (done) { benchMake(map); report = 1; } prev = pad.buttons; continue; }
         } else if (paused) {
             engVol = 0;
-            if (hit & SCE_CTRL_UP) choice = (choice + 7) % 8;
-            if (hit & SCE_CTRL_DOWN) choice = (choice + 1) % 8;
-            if (choice == 2 && (hit & (SCE_CTRL_LEFT | SCE_CTRL_RIGHT | SCE_CTRL_CROSS))) blocky = !blocky;
-            if (choice == 1 && (hit & (SCE_CTRL_LEFT | SCE_CTRL_RIGHT | SCE_CTRL_CROSS)))
-                skin = (skin + (hit & SCE_CTRL_LEFT ? 2 : 1)) % 3;
-            if (choice == 3 && (hit & SCE_CTRL_LEFT) && fov > 56) fov -= 4;
-            if (choice == 3 && (hit & SCE_CTRL_RIGHT) && fov < 96) fov += 4;
             if (report && (hit & (SCE_CTRL_CIRCLE | SCE_CTRL_START | SCE_CTRL_CROSS))) { report = 0; hit = 0; }
+            if (tapped && !report && tapY >= 112 && tapY < 112 + ITEMS * 35) { choice = (tapY - 112) / 35; hit |= SCE_CTRL_CROSS; }
+            if (hit & SCE_CTRL_UP) choice = (choice + ITEMS - 1) % ITEMS;
+            if (hit & SCE_CTRL_DOWN) choice = (choice + 1) % ITEMS;
+            int turn = hit & SCE_CTRL_LEFT ? -1 : (hit & (SCE_CTRL_RIGHT | SCE_CTRL_CROSS) ? 1 : 0);
+            if (turn && choice == I_SKIN) skin = (skin + 3 + turn) % 3;
+            if (turn && choice == I_BODY) blocky = !blocky;
+            if (turn && choice == I_START) sav.loaded = !sav.loaded;
+            if (turn && choice == I_RADAR) sav.round = !sav.round;
+            if (turn && choice == I_FOV) fov = fov + turn * 4 > 96 ? 56 : (fov + turn * 4 < 56 ? 96 : fov + turn * 4);
+            if (turn && choice == I_TILT) sav.tilt = (sav.tilt + 3 + turn) % 3;
+            if (turn && choice == I_STEADY) { sav.steady = !sav.steady; frameLock(sav.steady); }
             if (hit & SCE_CTRL_START) paused = 0;
             if (hit & SCE_CTRL_CROSS) {
-                if (choice == 0) paused = 0;
-                else if (choice == 4) restart = 1;
-                else if (choice == 5) { menu = 1; paused = 0; restart = 1; }
-                else if (choice == 6) { report = !report; if (report) repMake(loadedMap, wave, quality); }
-                else if (choice == 7) break;
+                if (choice == I_RESUME) paused = 0;
+                else if (choice == I_AGAIN) { keepBest(map, wave, score); restart = 1; }
+                else if (choice == I_MAPS) { keepBest(map, wave, score); menu = 1; paused = 0; restart = 1; }
+                else if (choice == I_REPORT) { report = 1; repMake(loadedMap, wave, quality); }
+                else if (choice == I_QUIT) { keepBest(map, wave, score); break; }
             }
+            sav.skin = skin; sav.blocky = blocky; sav.fov = fov; sav.mirror = mirrorOn; sav.pinball = hiscore;
+            if (!paused && !menu) saveWrite();
         } else if (hit & SCE_CTRL_START) { paused = 1; choice = 0; }
         else if (map == 6) { pinUpdate(pad.buttons, hit, dt); music = engVol = 0; }
         else {
@@ -4793,6 +4820,7 @@ int main(void) {
                 lookA += (-rx * 2.2f - lookA) * fminf(1, dt * 9); lookP += (-ry * 0.8f - lookP) * fminf(1, dt * 9);
                 rx = ry = 0;
             } else lookA = lookP = 0;
+            if (aim) tiltAim(&yaw, &pitch, dt);
             yaw -= rx * fabsf(rx) * (aim ? 1.4f : 3.2f) * dt;
             pitch = fminf(1.2f, fmaxf(-1.2f, pitch - ry * fabsf(ry) * (aim ? 1.0f : 2.2f) * dt));
             /* double flick the left stick forward to run; it holds until you let go of the stick */
@@ -4808,7 +4836,7 @@ int main(void) {
                 idle = lx == 0 && ly == 0 ? idle + dt : 0;
                 if (idle > 0.2f || aim || drive >= 0 || fly) sprinting = 0;
             }
-            float sp = (((pad.buttons & SCE_CTRL_CIRCLE) || sprinting) && !aim ? 8.0f : (aim ? 2.5f : 4.6f)) * (perk[P_COFFEE] ? 1.18f : 1);
+            float sp = (((pad.buttons & SCE_CTRL_CIRCLE) || sprinting) && !aim ? 8.0f : (aim ? 2.5f : 4.6f)) * (perk[P_COFFEE] ? 1.18f : 1) * (vice > 0 ? 1.15f : 1);
             float fx = sinf(yaw), fz = cosf(yaw);
             if (ride <= 0 && drive < 0 && !fly && !riding && !chair) {
                 float mx = (-fx * ly - fz * lx) * sp, mz = (-fz * ly + fx * lx) * sp;
@@ -5062,7 +5090,7 @@ int main(void) {
             if (near >= 0 && near == crateAt && (hit & SCE_CTRL_SQUARE)) {          /* mystery crate */
                 hit &= ~SCE_CTRL_SQUARE;
                 if (crateT < 0 && crateGun >= 0) {                          /* take it */
-                    static const int mg[5] = {30, 40, 100, 20, 1}, ms[5] = {45, 60, 150, 30, 2}, rs_[5] = {180, 240, 300, 80, 6};
+                    static const int mg[GUNS] = {30, 40, 100, 20, 1, 12}, ms[GUNS] = {45, 60, 150, 30, 2, 24}, rs_[GUNS] = {180, 240, 300, 80, 6, 96};
                     own[crateGun] = 1; gun = crateGun; mags[gun] = upg[gun] ? ms[gun] : mg[gun]; if (res[gun] < rs_[gun]) res[gun] = rs_[gun]; reload = 0; crateT = 0; crateGun = -1; play(S_RELOAD);
                 } else if (crateT == 0 && score >= 950) {
                     score -= 950; playl(L_CRATE, 1); crateUses++;
@@ -5072,13 +5100,14 @@ int main(void) {
             } else if (near >= 0 && near != crateAt && (hit & SCE_CTRL_SQUARE)) {
                 hit &= ~SCE_CTRL_SQUARE;
                 if (score >= 250) {
-                    score -= 250; chest[near].open = 1; chest[near].pot = 1; static const int more[5] = {60, 80, 100, 20, 2};
-                    for (int g = 0; g < 5; g++) if (own[g]) res[g] += more[g];
+                    score -= 250; chest[near].open = 1; chest[near].pot = 1; static const int more[GUNS] = {60, 80, 100, 20, 2, 48};
+                    for (int g = 0; g < GUNS; g++) if (own[g]) res[g] += more[g];
                     if (rand() & 1) meds++; else nades++;
                     playl(L_BUY, 0.8f); play(S_DING);
                 } else play(S_CLICK);
             }
-            if (hit & SCE_CTRL_LEFT) skin = (skin + 2) % 3;
+            if (heat >= 1 && ((hit & SCE_CTRL_LEFT) || backTwice)) { heat = 0; vice = 12; shout("VICE", RGB(255,60,170)); playl(L_GRAB, 1); beatAt = 0; emit(px + fx, 1.3f + py, pz + fz, 60, 6, RGB(255,60,170), 1, 1.0f, 0.07f); }
+            viceTick(dt, calm > 0);
             if ((hit & SCE_CTRL_UP) && meds > 0 && health < (perk[P_RUM] ? 200 : 100)) { meds--; health = fminf(perk[P_RUM] ? 200 : 100, health + 60); play(S_CLICK); }
             if ((hit & SCE_CTRL_DOWN) && nades > 0 && fuse <= 0) {
                 nades--; fuse = 1.6f;
@@ -5107,10 +5136,17 @@ int main(void) {
                 nearBar = i;
                 if (!(hit & SCE_CTRL_SQUARE)) continue;
                 hit &= ~SCE_CTRL_SQUARE;
+                if (k >= W_MP7) {                            /* a gun off the wall, or half price for its ammunition */
+                    int g = wallGun[k - W_MP7], cost = own[g] ? barCost[k] / 2 : barCost[k];
+                    if (score < cost) { play(S_CLICK); continue; }
+                    static const int mg[3] = {40, 30, 100}, bg[3] = {60, 45, 150}, rg[3] = {240, 180, 300};
+                    score -= cost; playl(L_BUY, 1); play(S_RELOAD); own[g] = 1; gun = g; reload = 0; mags[g] = upg[g] ? bg[k - W_MP7] : mg[k - W_MP7]; if (res[g] < rg[k - W_MP7]) res[g] = rg[k - W_MP7];
+                    continue;
+                }
                 if (k == P_FORGE ? upg[gun] : perk[k]) { play(S_CLICK); continue; }
                 if (score < barCost[k]) { play(S_CLICK); continue; }
                 score -= barCost[k]; playl(L_BUY, 1);
-                if (k == P_FORGE) { upg[gun] = 1; reload = 0; static const int full[5] = {45, 60, 150, 30, 2}, extra[5] = {270, 360, 450, 120, 12}; mags[gun] = full[gun]; res[gun] = extra[gun]; play(S_BOOM); }
+                if (k == P_FORGE) { upg[gun] = 1; reload = 0; static const int full[GUNS] = {45, 60, 150, 30, 2, 24}, extra[GUNS] = {270, 360, 450, 120, 12, 192}; mags[gun] = full[gun]; res[gun] = extra[gun]; play(S_BOOM); }
                 else { perk[k] = 1; play(S_GULP); if (k == P_RUM) health = 200; }
                 shout(barNote[k], barCol[k]); emit(px + fx, 1.4f + py, pz + fz, 40, 4, barCol[k], 2, 1.0f, 0.07f);
             }
@@ -5121,7 +5157,7 @@ int main(void) {
                 drop[i].t -= dt; float dx = drop[i].x - px, dz = drop[i].z - pz;
                 if (dx * dx + dz * dz > 1.9f || fabsf(drop[i].y - py) > 1.3f) continue;
                 int k = drop[i].kind; drop[i].t = 0; shout(dropName[k], dropCol[k]); playl(L_GRAB, 1); emit(px + fx, 1.3f + py, pz + fz, 40, 4, dropCol[k], 1, 0.9f, 0.06f);
-                if (k == D_AMMO) { static const int most[5] = {270, 360, 450, 120, 12}; for (int g = 0; g < 5; g++) if (own[g] && res[g] < most[g]) res[g] = most[g]; nades = nades < 4 ? 4 : nades; }
+                if (k == D_AMMO) { static const int most[GUNS] = {270, 360, 450, 120, 12, 144}; for (int g = 0; g < GUNS; g++) if (own[g] && res[g] < most[g]) res[g] = most[g]; nades = nades < 4 ? 4 : nades; }
                 else if (k == D_DEADEYE) deadeye = 30;
                 else if (k == D_CASH) cash = 30;
                 else { boom = 0.45f; boomX = px; boomY = py + 6; boomZ = pz; boomR = 6; play(S_BOOM); playl(L_START, 0.6f); score += pay(400); for (int j = 0; j < MAXZ; j++) if (zed[j].hp > 0) { zed[j].hp = 0; zed[j].die = DIE; zed[j].counted = 2; emit(zed[j].x, zed[j].y + 1, zed[j].z, 10, 4, RGB(255,140,40), 3, 0.8f, 0.1f); } }
@@ -5132,16 +5168,16 @@ int main(void) {
             if ((hit & SCE_CTRL_RIGHT) && knifeT <= 0 && drive < 0 && !fly && fighting()) {          /* knife: whoever is right in front */
                 knifeT = 0.55f; playl(L_KNIFE, 0.9f); Zombie *b = 0; float bd = 2.3f;
                 for (int i = 0; i < MAXZ; i++) { Zombie *e = &zed[i]; float dx = e->x - px, dz = e->z - pz, d = sqrtf(dx * dx + dz * dz) + 0.01f; if (e->hp > 0 && d < bd && fabsf(e->y - py) < 1.3f && (dx * fx + dz * fz) / d > 0.6f) { bd = d; b = e; } }
-                if (b) { b->hp -= deadeye > 0 ? 9999 : 8; b->hit = 0.1f; marker = 0.14f; splat(); emit(b->x, b->y + 1.3f, b->z, 14, 3, RGB(130,8,14), 9, 0.5f, 0.05f); score += pay(b->hp <= 0 ? 130 : 10); if (b->hp <= 0) b->die = DIE; }
+                if (b) { b->hp -= deadeye > 0 ? 9999 : 8; b->hit = 0.1f; marker = 0.14f; splat(); emit(b->x, b->y + 1.3f, b->z, 14, 3, RGB(130,8,14), 9, 0.5f, 0.05f); score += pay(b->hp <= 0 ? 130 : 10); if (b->hp <= 0) { b->die = DIE; heatUp(0.12f); } }
             }
-            static const int magSize[5] = {30, 40, 100, 20, 1};
-            static const float reloadTime[5] = {1.5f, 1.2f, 2.8f, 1.4f, 2.5f};
-            static const float fireRate[5] = {0.11f, 0.065f, 0.08f, 0.35f, 1.2f};
-            static const int dmg[5] = {2, 1, 2, 4, 12};
-            static const int shot[5] = {S_RIFLE, S_MP7, S_RIFLE, S_MP7, S_RIFLE};
-            static const int bigMag[5] = {45, 60, 150, 30, 2};
+            static const int magSize[GUNS] = {30, 40, 100, 20, 1, 12};
+            static const float reloadTime[GUNS] = {1.5f, 1.2f, 2.8f, 1.4f, 2.5f, 1.1f};
+            static const float fireRate[GUNS] = {0.11f, 0.065f, 0.08f, 0.35f, 1.2f, 0.17f};
+            static const int dmg[GUNS] = {2, 1, 2, 4, 12, 2};
+            static const int shot[GUNS] = {S_RIFLE, S_MP7, S_RIFLE, S_MP7, S_RIFLE, S_MP7};
+            static const int bigMag[GUNS] = {45, 60, 150, 30, 2, 24};
             int size = upg[gun] ? bigMag[gun] : magSize[gun];
-            if (hit & SCE_CTRL_TRIANGLE) { do gun = (gun + 1) % 5; while (!own[gun]); reload = 0; cool = 0.25f; play(S_CLICK); }
+            if (hit & SCE_CTRL_TRIANGLE) { do gun = (gun + 1) % GUNS; while (!own[gun]); reload = 0; cool = 0.25f; play(S_CLICK); }
             else if (reload > 0) {
                 reload -= dt;
                 if (reload <= 0) {
@@ -5149,9 +5185,9 @@ int main(void) {
                     mags[gun] += take; res[gun] -= take;
                 }
             } else if (((hit & SCE_CTRL_SQUARE) || mags[gun] == 0) && mags[gun] < size && res[gun] > 0) {
-                reload = reloadTime[gun] * (perk[P_QUICK] ? 0.5f : 1); play(S_RELOAD);
+                reload = reloadTime[gun] * (perk[P_QUICK] ? 0.5f : 1) * (vice > 0 ? 0.6f : 1); play(S_RELOAD);
             } else if (map != 9 && drive < 0 && !fly && (pad.buttons & SCE_CTRL_RTRIGGER) && cool <= 0 && knifeT < 0.25f && mags[gun] > 0) {
-                mags[gun]--; cool = fireRate[gun]; recoil = 1;
+                mags[gun]--; cool = fireRate[gun] * (vice > 0 ? 0.8f : 1); recoil = 1;
                 play(shot[gun]);
                 float dx = fx * cosf(pitch), dy = sinf(pitch), dz = fz * cosf(pitch);
                 float reach = 0;               /* how far before a wall or floor */
@@ -5178,7 +5214,7 @@ int main(void) {
                     for (float d = 2.5f; d < reach; d += 2.5f) emit(px + dx*d, 1.62f + py + dy*d, pz + dz*d, 1, 0, tc, 0, 0.07f, 0.035f);
                     if (reach < 59) emit(px + dx*reach, 1.7f + py + dy*reach, pz + dz*reach, 8, 3, tc, 8, 0.3f, 0.045f);
                 }
-                if (gun >= 3) {              /* RPG: big blast, ray gun: small splash */
+                if (gun == 3 || gun == 4) {  /* RPG: big blast, ray gun: small splash */
                     float d = fmaxf(0, reach - 0.3f);
                     score += pay(explode(px + dx * d, 1.7f + py + dy * d, pz + dz * d, gun == 4 ? 6 : 2, (gun == 4 ? 30 : 3) * (upg[gun] ? 3 : 1)));
                     if (gun == 4) play(S_BOOM);
@@ -5188,7 +5224,7 @@ int main(void) {
                     emit(px + dx * reach, 1.7f + py + dy * reach, pz + dz * reach, 7, 2.4f, RGB(130,8,14), 9, 0.5f, 0.045f);
                     score += pay(best->hp > 0 ? 10 : (head ? 100 : 60));
                     if (best->hp > 0 && rand() % 6 == 0) voiceAt(V_PAIN, best->x, best->y, best->z, px, py, pz, yaw, throatOf(best, best - zed), 0.9f);
-                    if (best->hp <= 0) { best->die = DIE; if (gun < 3) res[gun] += 2; if (head) { splat(); emit(best->x, best->y + 1.75f, best->z, 30, 4.5f, RGB(150,10,16), 9, 0.8f, 0.07f); } }
+                    if (best->hp <= 0) { best->die = DIE; if (gun < 3 || gun == 5) res[gun] += 2; if (head) { heatUp(0.07f); splat(); emit(best->x, best->y + 1.75f, best->z, 30, 4.5f, RGB(150,10,16), 9, 0.8f, 0.07f); } }
                 }
                 pitch += (gun == 2 ? 0.4f : (gun == 4 ? 1.8f : (gun ? 0.6f : 1.0f))) * (aim ? 0.004f : 0.01f);
             }
@@ -5198,7 +5234,8 @@ int main(void) {
             for (int i = 0; i < MAXZ; i++) {
                 Zombie *e = &zed[i];
                 if (e->hp <= 0 && e->counted != 1 && e->die > 0) {           /* neon burst on a kill */
-                    int quiet = e->counted == 2; e->counted = 1; streak++; kills++;
+                    int quiet = e->counted == 2; e->counted = 1; streak++; kills++; sav.kills++; if (!quiet) heatUp(0.10f);
+                    if (vice > 0) emit(e->x, e->y + 1.2f, e->z, 26, 5, kills & 1 ? RGB(255,60,170) : RGB(60,230,255), 2, 0.9f, 0.08f);
                     if (!quiet) { emit(e->x, e->y + 1.1f, e->z, 20, 3.4f, RGB(120,8,14), 9, 0.9f, 0.075f); emit(e->x, e->y + 1.2f, e->z, 8, 1.2f, RGB(255,150,40), -1.2f, 1.1f, 0.04f); maybeDrop(e->x, e->y, e->z); if (rand() % 4) voiceAt(V_DEATH, e->x, e->y, e->z, px, py, pz, yaw, throatOf(e, i), 1); }
                     if (streak == 10) { streak = 0; strikes = 7; strikeT = 0.8f; banner = 2.5f; play(S_DING); }
                 }
@@ -5206,7 +5243,7 @@ int main(void) {
             if (map != 6 && map != 9) {
                 float bite = zombiesUpdate(px, py, pz, dt, frame, (drive < 0 || fabsf(cars[drive].v) < 3) && !fly, &alive)   /* a parked car is no hiding place */;
                 if (bite > 0) {
-                    float soak = fminf(shield, bite); shield -= soak; health -= bite - soak; streak = 0;
+                    float soak = fminf(shield, bite); shield -= soak; health -= bite - soak; streak = 0; if (vice <= 0) heat *= 0.6f;
                     hurt = 4; hitX = biteX; hitZ = biteZ; hitT = 1.2f; play(S_HURT); voiceAt(V_BITE, biteX, py, biteZ, px, py, pz, yaw, 1, 1.2f); pitch += frand(0.03f); yaw += frand(0.04f);
                 }
             }
@@ -5234,7 +5271,7 @@ int main(void) {
                 hit &= ~SCE_CTRL_SQUARE;
                 if (!upg[gun] && score >= barCost[P_FORGE]) {
                     score -= barCost[P_FORGE]; upg[gun] = 1; reload = 0;
-                    static const int full[5] = {45, 60, 150, 30, 2}, extra[5] = {270, 360, 450, 120, 12};
+                    static const int full[GUNS] = {45, 60, 150, 30, 2, 24}, extra[GUNS] = {270, 360, 450, 120, 12, 192};
                     mags[gun] = full[gun]; res[gun] = extra[gun]; play(S_DING); play(S_BOOM);
                     emit(px, 1.5f, pz, 60, 5, RGB(190,90,255), 2, 1.2f, 0.1f);
                 } else play(S_CLICK);
@@ -5266,11 +5303,12 @@ int main(void) {
                 float nearby = fmaxf(0, 1 - d / 15);            /* only at the door: further off the muffled beat sounded like gunfire */
                 music = inside ? 1 : nearby * nearby * 0.5f;
                 tone = inside ? 1 : 0.08f + 0.3f * nearby * nearby;
+                if (vice > 0) { music = fmaxf(music, 0.62f * fminf(1, vice)); tone = 1; }      /* the club comes to you */
             }
             if (health <= 0 && perk[P_LAST]) {               /* last call: back on your feet, everyone near you blown away */
                 perk[P_LAST] = 0; health = maxHp; shield = 0; hurt = 2; explode(px, py + 1, pz, 7, 60); play(S_BOOM); playl(L_GRAB, 1); shout("BACK FROM THE DEAD", barCol[P_LAST]);
             }
-            if (health <= 0) { dead = 1; health = 0; playl(L_DOWN, 1); }
+            if (health <= 0) { dead = 1; health = 0; playl(L_DOWN, 1); cardNew = keepBest(map, wave, score); cardT = 0; }
         }
         recoil = fmaxf(0, recoil - dt * 9); marker -= dt;
 
@@ -5278,6 +5316,7 @@ int main(void) {
         PREVIEW(&px, &pz, &py, &yaw, &pitch, &menu, vbo);
 #endif
         /* ---------- Render ---------- */
+        mark(0);
         glDepthMask(GL_TRUE);
         glClearColor(fogs[map][0], fogs[map][1], fogs[map][2], 1);   /* no void below the horizon */
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
@@ -5431,7 +5470,7 @@ int main(void) {
         int fxAt = nv;                                  /* additive effects */
         for (int i = 0; i < MAXZ && !menu; i++) { float dx = zed[i].x - px, dz = zed[i].z - pz; if (zed[i].hp > 0 && dx * dx + dz * dz < 3600 && dx * sinf(yaw) + dz * cosf(yaw) > 0) eyes(&zed[i], i, yaw); }
         for (int i = 0; i < 5; i++) if (drop[i].t > 0) { float y = drop[i].y; glowDot(drop[i].x, y + 0.95f, drop[i].z, 0.95f, (dropCol[drop[i].kind] & 0xFFFFFF) | 150u << 24, yaw); disc(drop[i].x, y + 0.06f, drop[i].z, 1.1f, (dropCol[drop[i].kind] & 0xFFFFFF) | 130u << 24); }
-        for (int i = 0; i < barN && !menu; i++) { float s = sinf(bar_[i].yaw), c = cosf(bar_[i].yaw); unsigned k = barCol[bar_[i].kind] & 0xFFFFFF; disc(bar_[i].x + s * 0.8f, bar_[i].y + 0.06f, bar_[i].z + c * 0.8f, 1.7f, k | 105u << 24); glowDot(bar_[i].x + s * 0.5f, bar_[i].y + 1.4f, bar_[i].z + c * 0.5f, 1.2f, k | 60u << 24, yaw); }
+        for (int i = 0; i < barN && !menu; i++) { float s = sinf(bar_[i].yaw), c = cosf(bar_[i].yaw); unsigned k = barCol[bar_[i].kind] & 0xFFFFFF; disc(bar_[i].x + s * 0.8f, bar_[i].y + 0.06f, bar_[i].z + c * 0.8f, 1.7f, k | 105u << 24); glowDot(bar_[i].x + s * (bar_[i].kind >= W_MP7 ? -0.3f : 0.5f), bar_[i].y + 1.4f, bar_[i].z + c * (bar_[i].kind >= W_MP7 ? -0.3f : 0.5f), 1.2f, k | 60u << 24, yaw); }
         if (crateAt >= 0 && !menu) { beam(chest[crateAt].x, chest[crateAt].y + 0.5f, chest[crateAt].z, 0.9f, 26, RGBA(170,80,255,95), px, pz); beam(chest[crateAt].x, chest[crateAt].y + 0.5f, chest[crateAt].z, 0.22f, 26, RGBA(220,180,255,120), px, pz); disc(chest[crateAt].x, chest[crateAt].y + 0.08f, chest[crateAt].z, 2.3f, RGBA(170,80,255,150)); }
         for (int i = 0; i < chestN; i++)
             if (!chest[i].open && i != crateAt && (!opt || inView(chest[i].x, chest[i].y, chest[i].z, 2.2f))) {
@@ -5474,6 +5513,7 @@ int main(void) {
         drawGlows(menu ? 72 : px, menu ? 72 : pz, menu ? 0 : yaw, clockT);
         int fxN = nv - fxAt;
         actorShadows(zshad, &zs, 90000);
+        mark(1);
 
         glDisable(GL_BLEND);
         glEnable(GL_DEPTH_TEST);
@@ -5613,6 +5653,16 @@ int main(void) {
             skinBox(gx, gy - 0.09f, gz + 0.03f, 0.025f, 0.05f, 0.03f, RGB(50,60,80));
             skinBox(gx, gy + 0.01f, gz + 0.18f, 0.02f, 0.02f, 0.04f, glow);
             muzzle = gz - 0.36f;
+        } else if (gun == 5) {                     /* pistol */
+            unsigned steel = RGB(150,154,168);
+            skinBox(gx, gy + 0.012f, gz - 0.09f, 0.021f, 0.024f, 0.125f, steel);                     /* slide */
+            for (int i = 0; i < 5; i++) box(gx, gy + 0.014f, gz + 0.022f - i * 0.011f, 0.0225f, 0.02f, 0.0025f, RGB(74,76,90));
+            skinBox(gx, gy - 0.022f, gz - 0.06f, 0.018f, 0.012f, 0.095f, black);                     /* frame */
+            box(gx, gy - 0.075f, gz + 0.012f, 0.019f, 0.055f, 0.028f, black);                        /* grip */
+            box(gx + 0.02f, gy - 0.07f, gz + 0.012f, 0.002f, 0.035f, 0.018f, RGB(255,70,160)); box(gx - 0.02f, gy - 0.07f, gz + 0.012f, 0.002f, 0.035f, 0.018f, RGB(255,70,160));
+            box(gx, gy + 0.012f, gz - 0.222f, 0.009f, 0.009f, 0.01f, black);
+            box(gx, gy - 0.05f, gz - 0.035f, 0.005f, 0.003f, 0.022f, black); box(gx, gy - 0.038f, gz - 0.057f, 0.005f, 0.013f, 0.003f, black);
+            muzzle = gz - 0.24f;
         } else if (gun == 4) {                     /* RPG */
             unsigned olive = RGB(90,110,70);
             skinBox(gx, gy, gz, 0.04f, 0.04f, 0.35f, olive);               /* tube */
@@ -5682,7 +5732,8 @@ int main(void) {
         for (int k = 0; k < 4; k++) {               /* cinematic vignette */
             float c[4][2] = {{0,0},{960,0},{960,544},{0,544}}, in[4][2] = {{130,90},{830,90},{830,454},{130,454}};
             int j = (k + 1) % 4;
-            unsigned edge = blood ? RGBA(90,0,10,150) : RGBA(12,0,30,120), clear = edge & 0xFFFFFF;
+            float thump = vice > 0 ? expf(-(beatAt % BEAT) / 48000.0f * 6) : 0;            /* neon edges on the beat */
+            unsigned edge = vice > 0 ? ((beatAt / BEAT & 1 ? RGB(20,200,255) : RGB(255,30,150)) & 0xFFFFFF) | (unsigned)(40 + 95 * thump) << 24 : (blood ? RGBA(90,0,10,150) : RGBA(12,0,30,120)), clear = edge & 0xFFFFFF;
             add(c[k][0], c[k][1], 0, edge); add(c[j][0], c[j][1], 0, edge); add(in[j][0], in[j][1], 0, clear);
             add(c[k][0], c[k][1], 0, edge); add(in[j][0], in[j][1], 0, clear); add(in[k][0], in[k][1], 0, clear);
         }
@@ -5729,7 +5780,7 @@ int main(void) {
                 static const char *en[4] = {"", "< TWO STROKE >", "< FOUR STROKE >", "< RACE PIPE >"};
                 text(480 - strlen(en[engType]) * 8.0f, 500, 4, en[engType], white);
             }
-            if (sprinting) text(250, 507, 3, "RUN", RGB(255,220,100));
+            if (sprinting) text(250, 486, 3, "RUN", RGB(255,220,100));
             if (lastOne && map != 6 && map != 9) text(390, 48, 5, "LAST ONE", RGB(255,60,60));
             if (map == 14 && !chair && fabsf(px - 87.5f) < 3 && fabsf(pz - 40) < 3.5f) text(300, 440, 4, "SQUARE RIDE GONDOLA", RGB(255,240,180));
             if (near_forge(px, pz) && drive < 0) {
@@ -5744,13 +5795,15 @@ int main(void) {
         }
         if (!dead && !menu && !paused && shooter) {
             const char *p = NULL; int cost = 0; unsigned pc = RGB(255,225,120);
-            if (nearBar >= 0) { int k = bar_[nearBar].kind; p = barName[k]; cost = (k == P_FORGE ? upg[gun] : perk[k]) ? 0 : barCost[k]; pc = barCol[k]; text(480 - strlen(barNote[k]) * 6.0f, 372, 3, barNote[k], white); }
+            if (nearBar >= 0 && bar_[nearBar].kind >= W_MP7) { int k = bar_[nearBar].kind, had = own[wallGun[k - W_MP7]]; p = had ? "AMMO" : barNote[k]; cost = had ? barCost[k] / 2 : barCost[k]; pc = barCol[k]; }
+            else if (nearBar >= 0) { int k = bar_[nearBar].kind; p = barName[k]; cost = (k == P_FORGE ? upg[gun] : perk[k]) ? 0 : barCost[k]; pc = barCol[k]; text(480 - strlen(barNote[k]) * 6.0f, 372, 3, barNote[k], white); }
             else if (near >= 0 && near == crateAt) { if (crateT == 0) { p = "MYSTERY CRATE"; cost = 950; pc = RGB(206,130,255); } else if (crateT < 0 && crateGun >= 0) { static char b[24]; snprintf(b, sizeof(b), "SQUARE TAKE %s", gname[crateGun]); p = b; pc = RGB(206,130,255); } }
             else if (near >= 0) { p = "AMMO AND SUPPLIES"; cost = 250; }
             if (p) { float w = strlen(p) * 16.0f + (cost ? 20 + (cost > 999 ? 80 : 60) : 0), x = 480 - w / 2; rect(x - 14, 334, w + 26, 34, RGBA(8,4,16,150)); text(x, 341, 4, p, pc); if (cost) number(x + strlen(p) * 16.0f + 16, 341, 4, cost, score >= cost ? white : RGB(255,70,70)); }
             if (sayLeft > 0) { float z = sayLeft > 2.3f ? 1 + (sayLeft - 2.3f) * 2 : 1; int a = (int)(255 * fminf(1, sayLeft)); float s = 7 * z; if (strlen(sayT) * 4 * s > 900) s = 900.0f / (strlen(sayT) * 4); text(480 - strlen(sayT) * 2 * s, 96, s, sayT, (sayC & 0xFFFFFF) | (unsigned)a << 24); }
             float tx = 480 - ((deadeye > 0) + (cash > 0)) * 45;                         /* running drops */
             for (int k = 0; k < 2; k++) { float t = k ? cash : deadeye; if (t <= 0) continue; unsigned c = dropCol[k ? D_CASH : D_DEADEYE]; if (t > 5 || ((int)(t * 5) & 1)) { rect(tx, 462, 82, 34, RGBA(8,4,16,160)); rect(tx, 494, 82 * t / 30, 4, c); text(tx + 7, 470, 4, k ? "CASH" : "EYE", c); } tx += 90; }
+            if (drive < 0 && !fly) viceBar(clockT);
             for (int k = 0, x = 26; k < 4; k++) if (perk[k]) { rect(x, 418, 34, 34, RGBA(8,4,16,190)); rect(x + 2, 420, 30, 30, shade(barCol[k], 0.55f)); char c[2] = {barName[k][0], 0}; text(x + 10, 426, 5, c, white); x += 40; }
         }
         if (at >= 0 && ride <= 0 && !dead) text(350, 380, 5, "TRIANGLE LIFT", white);
@@ -5768,8 +5821,8 @@ int main(void) {
         number(200, 18, 3, (int)(fps + 0.5f), RGB(120,255,120));      /* frame rate */
         {   /* radar: you stay in the middle, the world scrolls; up is the same way as the old map */
             const float cx = 100, cy = 118, R = 86, k = 2.4f;
-            rect(cx - R - 4, cy - R - 4, 2 * R + 8, 2 * R + 8, RGBA(140,235,160,130));
-            rect(cx - R - 2, cy - R - 2, 2 * R + 4, 2 * R + 4, RGBA(8,16,14,215));
+            if (sav.round) { disk(cx, cy, R + 4, RGBA(140,235,160,130)); disk(cx, cy, R + 2, RGBA(8,16,14,215)); }
+            else { rect(cx - R - 4, cy - R - 4, 2 * R + 8, 2 * R + 8, RGBA(140,235,160,130)); rect(cx - R - 2, cy - R - 2, 2 * R + 4, 2 * R + 4, RGBA(8,16,14,215)); }
             rect(cx - R, cy - 1, 2 * R, 2, RGBA(120,220,150,45)); rect(cx - 1, cy - R, 2, 2 * R, RGBA(120,220,150,45));
             int span = (int)(R / k) + 1;
             for (int i = ((int)px - span) & ~1; i <= px + span; i += 2)
@@ -5778,12 +5831,14 @@ int main(void) {
                     if (!(height[i][j] - (map == 14 ? frostH(j + 1) : 0) > 1.2f && (height[i][j] < 8.99f || (map != 5 && map != 15)))) continue;
                     float x0 = fmaxf(cx - R, cx + (px - i - 2) * k), x1 = fminf(cx + R, cx + (px - i) * k);
                     float y0 = fmaxf(cy - R, cy + (pz - j - 2) * k), y1 = fminf(cy + R, cy + (pz - j) * k);
+                    if (sav.round) { float ax = fmaxf(fabsf(x0 - cx), fabsf(x1 - cx)), ay = fmaxf(fabsf(y0 - cy), fabsf(y1 - cy)); if (ax * ax + ay * ay > R * R) continue; }
                     if (x1 > x0 && y1 > y0) rect(x0, y0, x1 - x0, y1 - y0, RGBA(165,185,200,150));
                 }
             #define RADAR(wx, wz) float x = cx + (px - (wx)) * k, y = cy + (pz - (wz)) * k; \
+                if (sav.round) { float ax = x - cx, ay = y - cy, al = sqrtf(ax * ax + ay * ay), ak = al > R - 6 ? (R - 6) / al : 1; x = cx + ax * ak; y = cy + ay * ak; } \
                 x = fminf(cx + R - 6, fmaxf(cx - R + 6, x)); y = fminf(cy + R - 6, fmaxf(cy - R + 6, y));
             for (int i = 0; i < chestN; i++)
-                if (!chest[i].open) { RADAR(chest[i].x, chest[i].z) dot(x, y, 7, RGB(35,20,0)); dot(x, y, 5.2f, RGB(255,205,30)); }
+                if (!chest[i].open) { RADAR(chest[i].x, chest[i].z) float far_ = fmaxf(fabsf(px - chest[i].x), fabsf(pz - chest[i].z)) * k > R ? 0.55f : 1; dot(x, y, 7 * far_, RGB(35,20,0)); dot(x, y, 5.2f * far_, RGB(255,205,30)); }
             static float radarT; radarT += 1 / 60.0f;
             float pulse = 0.5f + 0.5f * sinf(radarT * 7);
             for (int i = 0; i < MAXZ; i++)
@@ -5806,6 +5861,7 @@ int main(void) {
             }
         }
         }
+        if (speedT > 0) { rect(330, 440, 300, 34, RGBA(8,4,16,200)); text(360, 447, 4, opt ? "SPEED TEST NEW" : "SPEED TEST OLD", RGB(255,220,100)); }
         if (!menu && !dead && !paused && map != 6 && map != 9 && showWave > 0) {                      /* the round number burns in, then fades */
             float k = 0.5f + 0.5f * sinf(showWave * 7); unsigned a = (unsigned)(255 * fminf(1, fminf(showWave, (4.5f - showWave) * 1.5f))) << 24, c = (RGB(255, 40 + 190 * k, 50 + 180 * k) & 0xFFFFFF) | a;
             text(352, 120, 9, "ROUND", c); number(550, 120, 9, wave, c);
@@ -5816,16 +5872,20 @@ int main(void) {
             text(330, 420, 5, "SCORE", white); number(470, 420, 5, score, RGB(255,220,100));
             text(312, 200, 10, "GAME OVER", RGB(255,60,120));
             text(348, 300, 6, "PRESS START", white);
+            if (menuOn) nv = hudAt;                  /* the postcard takes over */
         }
         if (paused) {
-            const char *items[8] = {"RESUME", skin == 0 ? "< STANDARD >" : (skin == 1 ? "< GOLD >" : "< DIAMOND >"), blocky ? "< BLOCKY >" : "< REALISTIC >", "FOV", "RESTART", "MAPS", "REPORT", "QUIT"};
-            rect(0, 0, 960, 544, RGBA(12,4,35, choice == 1 || choice == 2 ? 70 : 190));
-            text(366, 100, 10, "PAUSED", RGB(40,240,255));
-            for (int i = 0; i < 8; i++) {
-                if (i == choice) rect(340, 160 + i * 46, 280, 40, RGBA(255,40,170,200));
-                text(480 - (strlen(items[i]) * 20 - 5) / 2.0f, 170 + i * 46, 5, items[i], white);
-                if (i == 3) number(540, 170 + i * 46, 5, fov, white);
+            const char *items[ITEMS] = {"RESUME", skin == 0 ? "< STEEL GUNS >" : (skin == 1 ? "< GOLD GUNS >" : "< DIAMOND GUNS >"), blocky ? "< BLOCKY PEOPLE >" : "< REAL PEOPLE >",
+                sav.loaded ? "< START FULLY LOADED >" : "< START WITH A PISTOL >", sav.round ? "< ROUND MINIMAP >" : "< SQUARE MINIMAP >", "< VIEW      >",
+                sav.tilt == 0 ? "< TILT AIM OFF >" : (sav.tilt == 1 ? "< TILT AIM ON >" : "< TILT AIM FLIPPED >"), sav.steady ? "< STEADY 30 FRAMES >" : "< MOST FRAMES >", "RESTART", "MAPS", "REPORT", "QUIT"};
+            rect(0, 0, 960, 544, RGBA(12,4,35, choice == I_SKIN || choice == I_BODY || choice == I_RADAR ? 70 : 190));
+            text(366, 40, 10, "PAUSED", RGB(40,240,255));
+            for (int i = 0; i < ITEMS; i++) {
+                if (i == choice) rect(270, 112 + i * 35, 420, 32, RGBA(255,40,170,200));
+                text(480 - (strlen(items[i]) * 16 - 4) / 2.0f, 118 + i * 35, 4, items[i], white);
+                if (i == I_FOV) number(506, 118 + i * 35, 4, fov, white);
             }
+            if (choice == I_START) text(390, 90, 3, "FROM THE NEXT GAME", RGB(255,220,100));
         }
         if (paused && report) repDraw();
         if (menu) {
@@ -5846,9 +5906,12 @@ int main(void) {
             text(250, 505, 4, "< > CHANGE SONG", white); text(480 - strlen(tr[fsel]) * 12.0f, 462, 6, tr[fsel], RGB(255,220,100));
         }
         draw(dbuf, hudAt, nv - hudAt);
+        if (dead && menuOn && !menu) postcard(dt, map, wave, kills, score);
         glDisableClientState(GL_VERTEX_ARRAY);
         glDisableClientState(GL_COLOR_ARRAY);
+        mark(2);
         vglSwapBuffers(GL_FALSE);
+        mark(3);
     }
     sceKernelExitProcess(0);
     return 0;

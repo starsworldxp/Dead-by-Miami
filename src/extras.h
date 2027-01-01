@@ -6,6 +6,15 @@ static void fullSpeed(void) { scePowerSetArmClockFrequency(444); scePowerSetBusC
 static void fullSpeed(void) {}
 #endif
 
+static int keepBest(int m, int w, int score); static void repDraw(void); static int report;
+enum { I_RESUME, I_SKIN, I_BODY, I_START, I_RADAR, I_FOV, I_TILT, I_STEADY, I_AGAIN, I_MAPS, I_REPORT, I_QUIT, ITEMS };
+/* the heat bar, under the crosshair at the foot of the screen */
+static void viceBar(float t) {
+    float k = vice > 0 ? vice / 15 : heat; unsigned c = vice > 0 ? (beatAt / BEAT & 1 ? RGB(60,230,255) : RGB(255,60,170)) : (heat >= 1 ? RGB(255,90 + 80 * sinf(t * 9),190) : RGB(255,60,150));
+    if (k <= 0.01f) return;
+    rect(388, 518, 184, 12, RGBA(8,4,16,160)); rect(390, 520, 180 * k, 8, c);
+    if (vice <= 0 && heat >= 1) text(480 - 30 * 6 + 2, 502, 3, "TAP THE BACK TWICE OR PAD LEFT", RGB(255,200,235));
+}
 /* ---------- voices: maps/voices.bin, made from tools/bake/voices ---------- */
 enum { V_MOAN, V_RAGE, V_BITE, V_PAIN, V_DEATH, V_SPLAT, V_KINDS };
 #define VOX_MAX 1000000
@@ -60,11 +69,46 @@ static int picLoad(int i) {
     glBindTexture(GL_TEXTURE_2D, 0); picNow = i; return 1;
 }
 static void menuInit(void) { glGenTextures(2, picTex); menuOn = picLoad(0) && picLoad(0); if (menuOn) preStart(); }
-static void picQuad(int slot, unsigned alpha, float t) {
+static void picQuad(int slot, unsigned alpha, float t, float x0, float y0, float x1, float y1) {
     float z = 0.06f + 0.05f * sinf(t * 0.21f), u = z * (0.5f + 0.5f * sinf(t * 0.13f)), v = z * (0.5f + 0.5f * cosf(t * 0.17f)), w = 1 - z;             /* a slow drift keeps it alive */
-    static Vert q[4]; static float uv[8]; static const int X[4] = {0, 960, 960, 0}, Y[4] = {0, 0, 544, 544};
-    for (int i = 0; i < 4; i++) { Vert k = {X[i], Y[i], 0, 0xFFFFFF | alpha << 24}; q[i] = k; uv[i * 2] = u + (X[i] ? w : 0); uv[i * 2 + 1] = v + (Y[i] ? w : 0); }
+    static Vert q[4]; static float uv[8]; float X[4] = {x0, x1, x1, x0}, Y[4] = {y0, y0, y1, y1};
+    for (int i = 0; i < 4; i++) { Vert k = {X[i], Y[i], 0, 0xFFFFFF | alpha << 24}; q[i] = k; uv[i * 2] = u + (i == 1 || i == 2 ? w : 0); uv[i * 2 + 1] = v + (i > 1 ? w : 0); }
     glBindTexture(GL_TEXTURE_2D, picTex[slot]); glVertexPointer(3, GL_FLOAT, sizeof(Vert), q); glColorPointer(4, GL_UNSIGNED_BYTE, sizeof(Vert), &q[0].c); glTexCoordPointer(2, GL_FLOAT, 0, uv); glDrawArrays(GL_QUADS, 0, 4);
+}
+/* a postmark: a ring, its round, and wavy lines. Bronze, silver, gold */
+static void stamp(float x, float y, float r, int k, int got) {
+    static const unsigned C[3] = {RGB(214,130,70), RGB(205,214,230), RGB(255,210,70)}; static const int R_[3] = {5, 10, 15};
+    unsigned c = got ? C[k] : RGBA(150,140,170,70); disk(x, y, r, c); disk(x, y, r * 0.84f, got ? RGB(38,16,50) : RGBA(20,10,34,160)); number(x - (R_[k] > 9 ? r * 0.56f : r * 0.24f), y - r * 0.4f, r * 0.16f, R_[k], c);
+}
+/* true when this beats the best round on this map */
+static int keepBest(int m, int w, int score) {
+    int better = 0; if (m >= 0 && m < 24 && fighting()) { better = w > sav.best[m]; if (better) sav.best[m] = w; if (score > sav.score[m]) sav.score[m] = score; }
+    sav.pinball = hiscore; saveWrite(); return better;
+}
+/* game over: a postcard from wherever it got you */
+static float cardT; static int cardNew;
+static void postcard(float dt, int m, int w, int kills, int score) {
+    int at = 0; for (int i = 0; i < MAPS; i++) if (ids[i] == m) at = i;
+    if (cardT == 0 && picNow != at) picLoad(at);
+    float was = cardT; cardT += dt; if (cardT < 1.1f) { nv = 0; rect(0, 0, 960, 544, RGBA(120,0,20,(unsigned)(200 * fminf(1, cardT)))); draw(dbuf, 0, nv); return; }
+    float in = fminf(1, (cardT - 1.1f) * 3), drop_ = (1 - in) * (1 - in) * 560; unsigned white = RGB(255,255,255), ink = RGB(60,36,70), pink = RGB(255,50,140);
+    nv = 0; rect(0, 0, 960, 544, RGBA(14,4,26,235)); rect(64, 26 - drop_ + 8, 840, 478, RGBA(0,0,0,120)); rect(56, 22 - drop_, 840, 478, RGB(250,244,230)); draw(dbuf, 0, nv);
+    glEnableClientState(GL_TEXTURE_COORD_ARRAY); glEnable(GL_TEXTURE_2D); glMatrixMode(GL_TEXTURE); glLoadIdentity(); glMatrixMode(GL_MODELVIEW);
+    picQuad(picSlot, 255, clockT, 74, 40 - drop_, 878, 360 - drop_);
+    glDisableClientState(GL_TEXTURE_COORD_ARRAY); glDisable(GL_TEXTURE_2D); glBindTexture(GL_TEXTURE_2D, 0);
+    nv = 0; float y = -drop_, s = 13; const char *n = mapName[at]; if (strlen(n) * 4 * s > 760) s = 760.0f / (strlen(n) * 4);
+    text(98, 58 + y, 4, "GREETINGS FROM", ink); text(96, 56 + y, 4, "GREETINGS FROM", white); text(100, 92 + y, s, n, ink); text(96, 88 + y, s, n, RGB(255,214,70));
+    text(92, 380 + y, 6, "WISH YOU WERE HERE", pink);
+    text(92, 428 + y, 4, "ROUND", ink); number(184, 428 + y, 4, w, pink); text(250, 428 + y, 4, "KILLS", ink); number(342, 428 + y, 4, kills, pink); text(420, 428 + y, 4, "SCORE", ink); number(512, 428 + y, 4, score, pink);
+    text(92, 462 + y, 3, "BEST ROUND HERE", RGB(130,110,130)); number(284, 462 + y, 3, sav.best[m], ink); text(340, 462 + y, 3, "KILLS EVER", RGB(130,110,130)); number(472, 462 + y, 3, sav.kills, ink);
+    for (int k = 0; k < 3; k++) {                          /* stamped one after another */
+        float t = cardT - 1.7f - k * 0.35f; int got = stamps(m) > k; if (t < 0) continue;
+        if (got && was - 1.7f - k * 0.35f < 0) { play(S_CLICK); playl(L_SPLAT, 0.5f); }
+        stamp(700 + k * 72, 430 + y, 32 * (got ? 1 + 1.6f * fmaxf(0, 1 - t * 7) : 1), k, got);
+    }
+    if (cardNew && cardT > 2.2f && ((int)(cardT * 3) & 3)) text(604, 378 + y, 4, "NEW BEST ROUND", RGB(230,90,20));
+    if (cardT > 2) { text(228, 512, 4, "START  AGAIN", white); text(560, 512, 4, "CIRCLE  MAPS", white); }
+    draw(dbuf, 0, nv);
 }
 static void menuDraw(int pick, float dt, int loading) {
     if (pick != picNow) { if (picLoad(pick)) picT = 0; picNow = pick; dwell = 0; preWant = -1; }
@@ -73,27 +117,45 @@ static void menuDraw(int pick, float dt, int loading) {
     glMatrixMode(GL_TEXTURE); glLoadIdentity(); glMatrixMode(GL_PROJECTION); glLoadIdentity(); glOrtho(0, 960, 544, 0, -1, 1); glMatrixMode(GL_MODELVIEW); glLoadIdentity();
     glEnable(GL_BLEND); glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
     glEnableClientState(GL_VERTEX_ARRAY); glEnableClientState(GL_COLOR_ARRAY); glEnableClientState(GL_TEXTURE_COORD_ARRAY); glEnable(GL_TEXTURE_2D);
-    if (picT < 0.25f) picQuad(picSlot ^ 1, 255, clockT);
-    picQuad(picSlot, (unsigned)(255 * fminf(1, picT * 4)), clockT);
+    if (picT < 0.25f) picQuad(picSlot ^ 1, 255, clockT, 0, 0, 960, 544);
+    picQuad(picSlot, (unsigned)(255 * fminf(1, picT * 4)), clockT, 0, 0, 960, 544);
     glDisableClientState(GL_TEXTURE_COORD_ARRAY); glDisable(GL_TEXTURE_2D); glBindTexture(GL_TEXTURE_2D, 0);
     buf = dbuf; cap = 220000; nv = 0; drawMenu(pick);
+    { int m = ids[pick]; if (sav.best[m]) { text(24, 364, 4, "BEST ROUND", RGB(200,190,220)); number(192, 364, 4, sav.best[m], RGB(255,255,255)); } if (m != 6 && m != 9) for (int k = 0; k < 3; k++) stamp(826 + k * 46, 374, 18, k, stamps(m) > k); }
+    if (ids[pick] != 6 && ids[pick] != 9) text(372, 132, 3, "SELECT  SPEED TEST", RGB(210,200,230));
     if (loading) { rect(330, 236, 300, 64, RGBA(10, 3, 24, 225)); text(480 - 7 * 16 + 4, 250, 8, "LOADING", RGB(255, 220, 100)); }
+    if (report) { nv = 0; repDraw(); }
     draw(dbuf, 0, nv); glDisableClientState(GL_VERTEX_ARRAY); glDisableClientState(GL_COLOR_ARRAY); vglSwapBuffers(GL_FALSE);
     if (loading) { glFinish(); preStop(); }
 }
 
 /* ---------- report: real numbers from this Vita, as a code to scan ---------- */
-static struct { float sum, worst; int n, slow, most; } rep; static int report; static char repText[155];
-static void repReset(void) { memset(&rep, 0, sizeof(rep)); }
+/* Every frame is timed in four parts: game logic, building the picture, handing it to the graphics chip, waiting for that chip.
+ * rep[0] and [1] are the speed test's old and new drawing, rep[2] is normal play */
+#define BENCH_LEG 6
+#define BENCH_T (4 * BENCH_LEG)
+static struct { float sum, worst, part[4]; int n, slow, most; unsigned short bin[100]; } rep[3]; static int repOn = 2; static float speedT; static char repText[155];
+static float partNow[4];
+static void mark(int k) { static SceUInt64 t; SceUInt64 n = sceKernelGetProcessTimeWide(); if (k >= 0) partNow[k] = (n - t) / 1000.0f; t = n; }
+static void repReset(void) { memset(&rep[2], 0, sizeof(rep[2])); repOn = 2; }
 static void repFrame(float ms) {
-    static int skip; if (!rep.n && !rep.sum) { rep.sum = 0.001f; skip = 20; } if (skip > 0) { skip--; return; }        /* let it settle */
+    static int skip; if (repOn < 0) return; __typeof__(rep[0]) *r = &rep[repOn];
+    if (!r->n && !r->sum) { r->sum = 0.001f; skip = 20; } if (skip > 0) { skip--; return; }        /* let it settle */
     if (ms > 1500) return;                       /* the console was asleep */
-    rep.sum += ms; rep.n++; if (ms > rep.worst) rep.worst = ms; if (ms > 50) rep.slow++;
-    int z = 0; for (int i = 0; i < MAXZ; i++) z += zed[i].hp > 0; if (z > rep.most) rep.most = z;
+    r->sum += ms; r->n++; if (ms > r->worst) r->worst = ms; if (ms > 50) r->slow++; r->bin[ms < 99 ? (int)ms : 99]++;
+    for (int k = 0; k < 4; k++) r->part[k] += partNow[k];
+    int z = 0; for (int i = 0; i < MAXZ; i++) z += zed[i].hp > 0; if (z > r->most) r->most = z;
+}
+static int repLow(int k) { int want = rep[k].n / 100 + 1, i = 99; for (int c = 0; i > 1 && (c += rep[k].bin[i]) < want; i--) {} return 1000 / (i + 1); }      /* the slowest 1 in 100 */
+static int repText1(char *o, int room, int k) {
+    float n = rep[k].n > 0 ? rep[k].n : 1;
+    return snprintf(o, room, "%d/%d/%d T%d-%d-%d-%d", rep[k].sum > 1 ? (int)(rep[k].n * 1000 / rep[k].sum + 0.5f) : 0, repLow(k), (int)rep[k].worst, (int)(rep[k].part[0] / n * 10), (int)(rep[k].part[1] / n * 10), (int)(rep[k].part[2] / n * 10), (int)(rep[k].part[3] / n * 10));
 }
 static void repMake(int m, int w, float q) {
-    snprintf(repText, sizeof(repText), "DN2 M%d W%d FPS%d WORST%d SLOW%d/%d Z%d Q%d BOOT%u LOAD%u MAKE%u READ%u UNPK%u SEND%u BARS%u", m, w, rep.sum > 1 ? (int)(rep.n * 1000 / rep.sum + 0.5f) : 0, (int)rep.worst, rep.slow, rep.n, rep.most, (int)(q * 100), tm.boot, tm.load, tm.make, tm.read, tm.unpack, tm.send, tm.bars);
+    char a[64]; repText1(a, sizeof(a), 2);
+    snprintf(repText, sizeof(repText), "DN4 M%d W%d F%s S%d/%d Z%d Q%d B%u L%u M%u R%u U%u V%u P%u %s", m, w, a, rep[2].slow, rep[2].n, rep[2].most, (int)(q * 100), tm.boot, tm.load, tm.make, tm.read, tm.unpack, tm.send, tm.bars, sav.steady ? "LOCK" : "FREE");
 }
+static void benchMake(int m) { char a[64], b[64]; repText1(a, sizeof(a), 0); repText1(b, sizeof(b), 1); snprintf(repText, sizeof(repText), "DN4 TEST M%d OLD %s NEW %s N%d/%d L%u", m, a, b, rep[0].n, rep[1].n, tm.load); }
 /* QR code, version 5, low correction, capitals and digits: up to 154 characters */
 #define QN 37
 static unsigned char qm[QN][QN], qf[QN][QN];

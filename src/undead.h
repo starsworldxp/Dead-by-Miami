@@ -94,13 +94,14 @@ static void makeAllSound(void) {
 }
 
 /* ---------- bars and the forge: placed against walls you can walk to ---------- */
-enum { P_RUM, P_QUICK, P_COFFEE, P_LAST, P_FORGE, BARS };
-static const char *barName[BARS] = {"IRON RUM", "QUICK MIX", "HOT ESPRESSO", "LAST CALL", "FORGE"};
-static const char *barNote[BARS] = {"DOUBLE HEALTH", "FAST RELOAD", "FASTER FEET", "ONE SECOND CHANCE", "UPGRADES YOUR GUN"};
-static const int barCost[BARS] = {2500, 3000, 2000, 1500, 3000};
-static const unsigned barCol[BARS] = {RGB(255,60,50), RGB(70,255,120), RGB(255,170,50), RGB(70,200,255), RGB(200,90,255)};
+enum { P_RUM, P_QUICK, P_COFFEE, P_LAST, P_FORGE, W_MP7, W_SCAR, W_LMG, BARS };      /* the last three are guns hanging on walls */
+static const int wallGun[3] = {1, 0, 2};
+static const char *barName[BARS] = {"IRON RUM", "QUICK MIX", "HOT ESPRESSO", "LAST CALL", "FORGE", "MP7", "SCAR", "LMG"};
+static const char *barNote[BARS] = {"DOUBLE HEALTH", "FAST RELOAD", "FASTER FEET", "ONE SECOND CHANCE", "UPGRADES YOUR GUN", "MP7 OFF THE WALL", "SCAR OFF THE WALL", "LMG OFF THE WALL"};
+static const int barCost[BARS] = {2500, 3000, 2000, 1500, 3000, 1000, 1500, 2500};
+static const unsigned barCol[BARS] = {RGB(255,60,50), RGB(70,255,120), RGB(255,170,50), RGB(70,200,255), RGB(200,90,255), RGB(60,230,255), RGB(255,120,60), RGB(150,255,90)};
 static struct { float x, y, z, yaw; int kind; } bar_[BARS];
-static int barN, perk[4], own[5];
+static int barN, perk[4], own[6];
 static int fighting(void) { return map != 6 && map != 9; }
 static int farFrom(float x, float z, float ox_, float oz_, float d) { return (x - ox_) * (x - ox_) + (z - oz_) * (z - oz_) > d * d; }
 static void placeBars(void) {
@@ -125,13 +126,25 @@ static void placeBars(void) {
             for (int i = 0; i < carN && ok; i++) ok = farFrom(x, z, cars[i].x, cars[i].z, 4);
             if (!ok) continue;
             bar_[barN].x = x + 0.5f + (loose ? 0 : dx * 0.05f); bar_[barN].z = z + 0.5f + (loose ? 0 : dz * 0.05f); bar_[barN].y = h; bar_[barN].kind = k; bar_[barN++].yaw = atan2f(-dx, -dz);
-            height[x][z] = h + 2.1f; break;
+            if (k < W_MP7) height[x][z] = h + 2.1f;
+            break;
         }
     }
 }
 static void drawBar(int i, float d2, float t) {
     int k = bar_[i].kind; unsigned c = barCol[k], dark = shade(c, 0.28f), lit = shade(c, 0.85f + 0.15f * sinf(t * 5 + i)); float y = bar_[i].y;
     model(bar_[i].x, bar_[i].z, bar_[i].yaw); oy = y; int from = nv;
+    if (k >= W_MP7) {                                          /* a neon sign in the shape of the gun */
+        static const float line[3][16][4] = {                  /* strokes: x0 y0 x1 y1 */
+            {{-.34f,.05f,.22f,.05f},{.22f,.05f,.22f,-.05f},{.22f,-.05f,.06f,-.05f},{.06f,-.05f,.03f,-.26f},{.03f,-.26f,-.06f,-.26f},{-.06f,-.26f,-.05f,-.05f},{-.05f,-.05f,-.34f,-.05f},{-.34f,-.05f,-.34f,.05f},{.22f,0,.40f,0},{-.20f,-.05f,-.22f,-.16f}},
+            {{-.20f,.06f,.30f,.06f},{.30f,.06f,.30f,-.04f},{.30f,-.04f,.06f,-.04f},{.06f,-.04f,.02f,-.22f},{.02f,-.22f,-.06f,-.20f},{-.06f,-.20f,-.04f,-.04f},{-.04f,-.04f,-.12f,-.04f},{-.12f,-.04f,-.17f,-.20f},{-.17f,-.20f,-.24f,-.18f},{-.24f,-.18f,-.20f,-.04f},{-.20f,-.04f,-.46f,-.12f},{-.46f,-.12f,-.46f,.05f},{-.46f,.05f,-.20f,.06f},{.30f,.01f,.48f,.01f},{.02f,.10f,-.12f,.10f}},
+            {{-.20f,.08f,.26f,.08f},{.26f,.08f,.26f,-.05f},{.26f,-.05f,.12f,-.05f},{.12f,-.05f,.12f,-.24f},{.12f,-.24f,-.08f,-.24f},{-.08f,-.24f,-.08f,-.05f},{-.08f,-.05f,-.20f,-.05f},{-.20f,-.05f,-.24f,-.20f},{-.20f,-.05f,-.46f,-.12f},{-.46f,-.12f,-.46f,.07f},{-.46f,.07f,-.20f,.08f},{.26f,.02f,.50f,.02f},{.40f,.02f,.34f,-.18f},{.40f,.02f,.46f,-.18f}}};
+        box(0, 1.70f, -0.37f, 0.56f, 0.34f, 0.025f, RGB(22,18,32)); box(0, 2.05f, -0.35f, 0.57f, 0.012f, 0.03f, shade(c, 0.5f)); box(0, 1.35f, -0.35f, 0.57f, 0.012f, 0.03f, shade(c, 0.5f));
+        float flick = sinf(t * 31 + i) * sinf(t * 3.1f + i) > 0.93f ? 0.35f : 1;
+        for (int j = 0; j < 16; j++) { const float *q = line[k - W_MP7][j]; float dx = q[2] - q[0], dy = q[3] - q[1], l = sqrtf(dx * dx + dy * dy); if (l < 0.01f) continue;
+            for (int w = 0; w < 2; w++) { float n = (w ? 0.006f : 0.016f) / l, z = w ? -0.328f : -0.335f, A[3] = {q[0] - dy * n, 1.74f + q[1] + dx * n, z}, B[3] = {q[2] - dy * n, 1.74f + q[3] + dx * n, z}, C[3] = {q[2] + dy * n, 1.74f + q[3] - dx * n, z}, E[3] = {q[0] + dy * n, 1.74f + q[1] - dx * n, z}; quad(A, B, C, E, w ? shade(RGB(255,250,240), flick) : shade(c, flick)); } }
+        return;
+    }
     box(0, 1.0f, -0.08f, 0.46f, 1.0f, 0.34f, dark); box(0, 0.06f, 0, 0.5f, 0.06f, 0.42f, RGB(34,34,42));
     box(0, 0.62f, 0.27f, 0.40f, 0.34f, 0.03f, shade(c, 0.5f));
     for (int s = -1; s <= 1; s += 2) { box(s * 0.45f, 1.05f, 0.28f, 0.035f, 0.95f, 0.05f, RGB(206,210,220)); box(s * 0.30f, 0.62f, 0.31f, 0.02f, 0.3f, 0.01f, RGB(206,210,220)); }
@@ -156,7 +169,11 @@ static struct { float x, y, z, t; int kind; } drop[5];
 static int dropsLeft, dropNext;
 static float deadeye, cash, sayLeft; static const char *sayT = ""; static unsigned sayC;
 static void shout(const char *t, unsigned c) { sayT = t; sayC = c; sayLeft = 2.6f; }
-static int pay(int n) { return cash > 0 ? n * 2 : n; }
+/* HEAT: kills close together fill it. Full, it can be spent on VICE: the club track, double money and quick hands while it lasts */
+static float heat, vice, heatHold;
+static void heatUp(float k) { if (vice > 0) { vice = fminf(15, vice + 0.4f); return; } float was = heat; heat = fminf(1, heat + k); heatHold = 3.5f; if (was < 1 && heat >= 1) playl(L_GRAB, 0.6f); }
+static void viceTick(float dt, int resting) { if (vice > 0) { vice -= dt; return; } if (!resting && heat < 1 && (heatHold -= dt) <= 0) heat = fmaxf(0, heat - 0.035f * dt); }
+static int pay(int n) { return n * (cash > 0 ? 2 : 1) * (vice > 0 ? 2 : 1); }
 static void maybeDrop(float x, float y, float z) {
     if (!fighting() || dropsLeft <= 0 || rand() % 20) return;
     for (int i = 0; i < 5; i++) if (drop[i].t <= 0) { drop[i].x = x; drop[i].y = y; drop[i].z = z; drop[i].t = 26; drop[i].kind = dropNext = (dropNext + 1 + rand() % 2) % DROPS; dropsLeft--; playl(L_GRAB, 0.35f); return; }
@@ -173,7 +190,7 @@ static void drawDrop(int i, float t) {
 
 /* ---------- mystery crate: one of the chests, and it does not stay for ever ---------- */
 static int crateAt = -1, crateUses, crateGun = -1; static float crateT;         /* crateT > 0: spinning; -8..0: gun waiting to be taken */
-static const char *gname[5] = {"SCAR", "MP7", "LMG", "RAY", "RPG"};
+static const char *gname[6] = {"SCAR", "MP7", "LMG", "RAY", "RPG", "PISTOL"};
 static void crateMove(void) { int was = crateAt; if (!fighting() || chestN < 1) { crateAt = -1; return; } for (int k = 0; k < 20; k++) { crateAt = rand() % chestN; if (crateAt != was && farFrom(chest[crateAt].x, chest[crateAt].z, startX, startZ, 10)) break; } crateUses = 0; crateGun = -1; }
 
 /* camera-facing soft light, and a tall beam */

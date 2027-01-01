@@ -33,6 +33,8 @@ target_link_libraries(${PROJECT_NAME}
   SceCtrl_stub
   SceAudio_stub
   ScePower_stub
+  SceTouch_stub
+  SceMotion_stub
   SceCommonDialog_stub
   SceAppMgr_stub
   SceAppUtil_stub
