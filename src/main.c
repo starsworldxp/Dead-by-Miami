@@ -37,7 +37,8 @@ typedef struct { float x, y, z; unsigned c; } Vert;
 static Vert sbuf[900000], dbuf[220000], *buf = sbuf;
 static int nv, cap = 420000;
 static float height[G][G];          /* floor or obstacle height */
-static int flow[2][G][G];           /* path distance on the ground and on upper decks */
+static int flowBuf[2][2][G][G], (*flow)[G][G] = flowBuf[0];
+static int opt = 1;                 /* 0: draw everything the old way, for the speed test */           /* path distance on the ground and on upper decks */
 static float roofH[G][G], probe;    /* second floor level, solid only from above */
 static void roof(int x0, int z0, int x1, int z1, float h) {
     for (int i = x0; i < x1; i++)
@@ -3148,12 +3149,13 @@ static void drawPart(int look, int lod_, int part) {
 
 /* people to draw this frame */
 typedef struct { float x, y, z, yaw, legs, armL, armR, spread, scale, fall, lean, roll; int look, lod, flash; } Actor;
-static Actor actor[260];
+static Actor actor[260]; static int actorCull; static float camX, camZ_;
 static int actorN, closeN, midN;
 static float quality = 1;              /* drops if the frame rate does, so big crowds stay playable */
 static void actorClear(void) { actorN = closeN = midN = 0; }
+static int inView(float x, float y, float z, float r_);       /* baked.h: does this ball touch the screen? */
 static Actor *addActor(int look, float x, float y, float z, float yaw, float d2) {
-    static Actor spare;
+    static Actor spare; if (opt && actorCull && !inView(x, y + 0.9f, z, 2.2f) && !inView(x, -(y + 0.9f), z, 2.2f)) return &spare;
     Actor *a = actorN < 260 ? &actor[actorN++] : &spare;
     memset(a, 0, sizeof(*a));
     a->look = look; a->x = x; a->y = y; a->z = z; a->yaw = yaw; a->scale = 1;
@@ -3162,17 +3164,17 @@ static Actor *addActor(int look, float x, float y, float z, float yaw, float d2)
     if (a->lod == 1) midN++;
     return a;
 }
-static void limbDraw(const Actor *a, int part, int lower, float pivotX, float pivotY, float swing, float roll, float jointY, float jointZ, float bend) {
+static void limbDraw(const Actor *a, int lod, int part, int lower, float pivotX, float pivotY, float swing, float roll, float jointY, float jointZ, float bend) {
     glPushMatrix();
     glTranslatef(pivotX, pivotY, 0);
     if (roll != 0) glRotatef(roll, 0, 0, 1);
     glRotatef(-swing, 1, 0, 0);
     glTranslatef(-pivotX, -pivotY, 0);
-    drawPart(a->look, a->lod, part);
+    drawPart(a->look, lod, part);
     glTranslatef(0, jointY, jointZ);
     glRotatef(-bend, 1, 0, 0);                              /* knee folds back, elbow folds forward */
     glTranslatef(0, -jointY, -jointZ);
-    drawPart(a->look, a->lod, lower);
+    drawPart(a->look, lod, lower);
     glPopMatrix();
 }
 static void footShadow(Vert *dst, int *n, int max, float x, float y, float z, float r);
@@ -3184,12 +3186,17 @@ static void actorShadows(Vert *dst, int *n, int max) {
         footShadow(dst, n, max, a->x + 0.34f, a->y - 0.003f, a->z + 0.16f, 0.34f * a->scale);     /* thrown away from the sun */
     }
 }
-static void drawActors(void) {
+static void drawActors(int mirror) {
     if (!actorN) return;
     glBindBuffer(GL_ARRAY_BUFFER, cvbo); glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, cidx);
     actorLightOn(1);
     for (int i = 0; i < actorN; i++) {
-        const Actor *a = &actor[i];
+        const Actor *a = &actor[i]; int lod = a->lod;
+        if (opt) {                                       /* off the screen, or a reflection too far off to make out */
+            float dx = a->x - camX, dz = a->z - camZ_;
+            if (!inView(a->x, mirror ? -(a->y + 0.9f) : a->y + 0.9f, a->z, 1.5f * a->scale)) continue;
+            if (mirror) { if (dx * dx + dz * dz > 900) continue; lod = lod < 1 ? 1 : 2; }
+        }
         const Look *L = &looks[a->look];
         float sx = L->man ? 0.235f : 0.178f, hx = L->man ? 0.09f : 0.082f;
         if (a->flash) { actorLightOn(0); glDisableClientState(GL_COLOR_ARRAY); glColor4f(1, 1, 1, 1); } else actorLight(a->x, a->y, a->z);
@@ -3199,14 +3206,14 @@ static void drawActors(void) {
         if (a->fall != 0) glRotatef(-a->fall, 1, 0, 0);
         else if (a->lean != 0) { glRotatef(a->lean, 1, 0, 0); glRotatef(a->roll, 0, 0, 1); }
         glScalef(a->scale, a->scale, a->scale);
-        drawPart(a->look, a->lod, P_BODY);
+        drawPart(a->look, lod, P_BODY);
         float legs = L->bot == BOT_PENCIL ? a->legs * 0.55f : a->legs, stiff = L->bot == BOT_PENCIL ? 0.5f : 1;
         float kl = -(fabsf(legs) * 0.25f + fmaxf(0, -legs) * 0.9f) * stiff, kr = -(fabsf(legs) * 0.25f + fmaxf(0, legs) * 0.9f) * stiff;
         float el = 8 + fmaxf(0, 30 - fabsf(a->armL - 10)) * 0.6f, er = 8 + fmaxf(0, 30 - fabsf(a->armR - 10)) * 0.6f;
-        limbDraw(a, P_LEGL, P_SHINL, -hx, 0.95f, legs, 0, 0.52f, 0.008f, kl);
-        limbDraw(a, P_LEGR, P_SHINR, hx, 0.95f, -legs, 0, 0.52f, 0.008f, kr);
-        limbDraw(a, P_ARML, P_FOREL, -sx, 1.46f, a->armL, -a->spread, 1.185f, -0.012f, el);
-        limbDraw(a, P_ARMR, P_FORER, sx, 1.46f, a->armR, a->spread, 1.185f, -0.012f, er);
+        limbDraw(a, lod, P_LEGL, P_SHINL, -hx, 0.95f, legs, 0, 0.52f, 0.008f, kl);
+        limbDraw(a, lod, P_LEGR, P_SHINR, hx, 0.95f, -legs, 0, 0.52f, 0.008f, kr);
+        limbDraw(a, lod, P_ARML, P_FOREL, -sx, 1.46f, a->armL, -a->spread, 1.185f, -0.012f, el);
+        limbDraw(a, lod, P_ARMR, P_FORER, sx, 1.46f, a->armR, a->spread, 1.185f, -0.012f, er);
         glPopMatrix();
         if (a->flash) { glEnableClientState(GL_COLOR_ARRAY); actorLightOn(1); }
     }
@@ -3223,7 +3230,6 @@ static void footShadow(Vert *dst, int *n, int max, float x, float y, float z, fl
         dst[(*n)++] = c; dst[(*n)++] = p; dst[(*n)++] = q;
     }
 }
-static float camX, camZ_;
 static void skaterPlace(float t) {
     for (int i = 0; i < 12; i++) {
         float dir = i & 1 ? 1 : -1, w = (0.16f + i % 4 * 0.025f) * dir, a = t * w + i * 0.83f;
@@ -4084,7 +4090,7 @@ static void walk(float *x, float *z, float feet, float dx, float dz) {
     if (under(*x, *z + dz) <= feet + 0.55f) *z += dz;
 }
 /* two walkable layers per cell: the floor, and an upper deck if there is one */
-static int layerAt(float x, float z, float y) { float r = roofH[(int)x][(int)z]; return r > 0 && y >= r - 1; }
+static int layerAt(float x, float z, float y) { if (x < 0 || z < 0 || x >= G || z >= G) return 0; float r = roofH[(int)x][(int)z]; return r > 0 && y >= r - 1; }
 static float floorL(int x, int z, int l) { return l ? fmaxf(roofH[x][z], upB[x][z]) : height[x][z]; }
 static int openL(int x, int z, int l) { return l ? roofH[x][z] > 0 : (roofH[x][z] <= 0 || roofH[x][z] - height[x][z] >= 2); }
 /* from cell (x,z) on layer l, which layer of (u,v) can be stepped onto with the shortest path? -1 if none */
@@ -4095,24 +4101,32 @@ static int reach(int x, int z, int l, int u, int v) {
         if (openL(u, v, k) && flow[k][u][v] && fabsf(floorL(u, v, k) - floorL(x, z, l)) <= 0.55f && (best < 0 || flow[k][u][v] < flow[best][u][v])) best = k;
     return best;
 }
-static void pathfind(float px, float py, float pz) {          /* flood that respects steps and decks */
-    static int q[G * G * 2];
-    int head = 0, tail = 0, sx = fminf(G - 1, fmaxf(0, px)), sz = fminf(G - 1, fmaxf(0, pz)), sl = layerAt(sx, sz, py);
-    memset(flow, 0, sizeof(flow));
-    flow[sl][sx][sz] = 1; q[tail++] = (sx * G + sz) * 2 + sl;
-    while (head < tail) {
-        int l = q[head] & 1, c = q[head++] / 2, x = c / G, z = c % G;
-        const int d[4][2] = {{1,0},{-1,0},{0,1},{0,-1}};
+/* The whole map is flooded outwards from the player. A full flood in one go cost a visible hitch, so while
+ * playing it is spread over several frames into a second buffer, and skipped while the player stays in one cell. */
+static int pathQ[G * G * 2], pathHead, pathTail, pathCell = -1, (*pathTo)[G][G];
+static void pathStart(float px, float py, float pz) {
+    int sx = fminf(G - 1, fmaxf(0, px)), sz = fminf(G - 1, fmaxf(0, pz)), sl = layerAt(sx, sz, py), cell = (sx * G + sz) * 2 + sl;
+    if (pathTo || cell == pathCell) return;
+    pathTo = flow == flowBuf[0] ? flowBuf[1] : flowBuf[0]; pathCell = cell; pathHead = 0; pathTail = 1;
+    memset(pathTo, 0, sizeof(flowBuf[0])); pathTo[sl][sx][sz] = 1; pathQ[0] = cell;
+}
+static void pathStep(int budget) {
+    static const int d[4][2] = {{1,0},{-1,0},{0,1},{0,-1}};
+    if (!pathTo) return;
+    while (pathHead < pathTail && budget-- > 0) {
+        int l = pathQ[pathHead] & 1, c = pathQ[pathHead++] / 2, x = c / G, z = c % G, n = pathTo[l][x][z] + 1; float h = floorL(x, z, l);
         for (int i = 0; i < 4; i++) {
             int a = x + d[i][0], b = z + d[i][1];
             if (a < 0 || b < 0 || a >= G || b >= G) continue;
             for (int k = 0; k < 2; k++) {
-                if (flow[k][a][b] || !openL(a, b, k) || fabsf(floorL(a, b, k) - floorL(x, z, l)) > 0.55f) continue;
-                flow[k][a][b] = flow[l][x][z] + 1; q[tail++] = (a * G + b) * 2 + k;
+                if (pathTo[k][a][b] || !openL(a, b, k) || fabsf(floorL(a, b, k) - h) > 0.55f) continue;
+                pathTo[k][a][b] = n; pathQ[pathTail++] = (a * G + b) * 2 + k;
             }
         }
     }
+    if (pathHead >= pathTail) { flow = pathTo; pathTo = NULL; }
 }
+static void pathfind(float px, float py, float pz) { pathTo = NULL; pathCell = -1; pathStart(px, py, pz); pathStep(1 << 30); }      /* all at once */
 static int clearLine(float x, float z, float tx, float tz) {   /* can walk straight there? */
     float dx = tx - x, dz = tz - z, d = sqrtf(dx * dx + dz * dz);
     if (d > 45 || d < 0.01f) return d < 0.01f;
@@ -4381,7 +4395,7 @@ static float zombiesUpdate(float px, float py, float pz, float dt, int frame, in
         /* stuck? follow the path cell by cell; still stuck, come back somewhere better */
         if ((e->check += dt) >= 0.8f) {
             float moved = (e->x - e->lx) * (e->x - e->lx) + (e->z - e->lz) * (e->z - e->lz);
-            int pathless = !flow[layerAt(e->x, e->z, e->y)][(int)e->x][(int)e->z];
+            int pathless = e->x < 0 || !flow[layerAt(e->x, e->z, e->y)][(int)e->x][(int)e->z];        /* the beach lies outside the grid */
             if ((dist > 3 || fabsf(py - e->y) > 1.5f) && (moved < 0.5f || pathless)) { e->stuck++; e->strict = 4; }
             else if (e->strict <= 0) e->stuck = 0;
             e->check = 0; e->lx = e->x; e->lz = e->z;
@@ -5180,7 +5194,7 @@ int main(void) {
             }
 
             /* zombies: kill effects, then spawn, path to player, attack */
-            if (++frame % 10 == 0) pathfind(px, py, pz);
+            ++frame; pathStart(px, py, pz); pathStep(2600);
             for (int i = 0; i < MAXZ; i++) {
                 Zombie *e = &zed[i];
                 if (e->hp <= 0 && e->counted != 1 && e->die > 0) {           /* neon burst on a kill */
@@ -5293,7 +5307,7 @@ int main(void) {
         else if (drive >= 0 && !fpv) gluLookAt(px - sinf(yaw) * (map == 8 ? 3 : 7), map == 8 ? 1.5f : 3.6f, pz - cosf(yaw) * (map == 8 ? 3 : 7), px + sinf(yaw) * 3, 1, pz + cosf(yaw) * 3, 0, 1, 0);
         else gluLookAt(px, ey, pz, px + lookX, ey + lookY, pz + lookZ, 0, 1, 0);
 
-        nv = 0;
+        nv = 0; bakedView(); actorCull = 1;
         actorClear(); camX = px; camZ_ = pz;
         static Vert zshad[90000];
         int zs = 0;
@@ -5310,6 +5324,7 @@ int main(void) {
         for (int i = 0; i < MAXZ; i++) {
             if (zed[i].hp <= 0 && zed[i].die <= 0) continue;
             float dx = zed[i].x - px, dz = zed[i].z - pz, d2 = dx * dx + dz * dz;
+            if (opt && !inView(zed[i].x, zed[i].y + 0.9f, zed[i].z, 2.2f) && !inView(zed[i].x, -zed[i].y - 0.9f, zed[i].z, 2.2f)) continue;
             if ((blocky && nv > 150000) || d2 > 8100 || dx * sinf(yaw) + dz * cosf(yaw) < -3) continue;   /* not visible */
             sides = d2 < 30 ? 10 : (d2 < 150 ? 7 : (d2 < 600 ? 5 : 4));
             int from = nv;
@@ -5320,7 +5335,7 @@ int main(void) {
         }
         {
             float dx = clubX + 7 - px, dz = clubZ + 7 - pz, d2 = dx * dx + dz * dz;
-            if (d2 < 900) clubbers(clockT, d2);
+            if (d2 < 900 && (!opt || inView(clubX + 7, 2, clubZ + 7, 11))) clubbers(clockT, d2);
         }
         if (hx > -900) {
             rotor += fly == 1 ? dt * 22 : 0;
@@ -5357,6 +5372,7 @@ int main(void) {
         }
         for (int i = 0; i < carN; i++) {
             int from = nv;
+            if (opt && !inView(cars[i].x, (isBike[i] ? bikeY[i] : 0) + 0.8f, cars[i].z, 4.5f)) continue;
             if (!(fpv && i == drive)) drawCar(i);
             bakedTint(dbuf, from, nv, cars[i].x, isBike[i] ? bikeY[i] : 0, cars[i].z);
             cast(dbuf, from, nv, zshad, &zs, 90000, isBike[i] ? bikeY[i] : 0);
@@ -5368,6 +5384,7 @@ int main(void) {
         for (int i = 0; i < 5; i++) if (drop[i].t > 0) drawDrop(i, clockT);
         for (int i = 0; i < chestN; i++) {
             int from = nv;
+            if (opt && !inView(chest[i].x, chest[i].y + 0.7f, chest[i].z, 1.8f)) continue;
             if (i == crateAt && !menu) {                 /* the mystery crate: bigger, black and violet */
                 model(chest[i].x, chest[i].z, 0); oy = chest[i].y; int up_ = crateT != 0;
                 box(0, 0.33f, 0, 0.85f, 0.33f, 0.42f, RGB(46,32,58)); box(0, up_ ? 0.95f : 0.72f, up_ ? -0.45f : 0, 0.87f, up_ ? 0.34f : 0.07f, up_ ? 0.06f : 0.44f, RGB(58,40,74));
@@ -5417,7 +5434,7 @@ int main(void) {
         for (int i = 0; i < barN && !menu; i++) { float s = sinf(bar_[i].yaw), c = cosf(bar_[i].yaw); unsigned k = barCol[bar_[i].kind] & 0xFFFFFF; disc(bar_[i].x + s * 0.8f, bar_[i].y + 0.06f, bar_[i].z + c * 0.8f, 1.7f, k | 105u << 24); glowDot(bar_[i].x + s * 0.5f, bar_[i].y + 1.4f, bar_[i].z + c * 0.5f, 1.2f, k | 60u << 24, yaw); }
         if (crateAt >= 0 && !menu) { beam(chest[crateAt].x, chest[crateAt].y + 0.5f, chest[crateAt].z, 0.9f, 26, RGBA(170,80,255,95), px, pz); beam(chest[crateAt].x, chest[crateAt].y + 0.5f, chest[crateAt].z, 0.22f, 26, RGBA(220,180,255,120), px, pz); disc(chest[crateAt].x, chest[crateAt].y + 0.08f, chest[crateAt].z, 2.3f, RGBA(170,80,255,150)); }
         for (int i = 0; i < chestN; i++)
-            if (!chest[i].open && i != crateAt) {
+            if (!chest[i].open && i != crateAt && (!opt || inView(chest[i].x, chest[i].y, chest[i].z, 2.2f))) {
                 disc(chest[i].x, chest[i].y + 0.07f, chest[i].z, 1.8f + sinf(clockT * 3) * 0.25f, RGBA(255,220,80,220));
                 disc(chest[i].x, chest[i].y + 0.12f, chest[i].z, 0.9f + sinf(clockT * 4) * 0.1f, RGBA(255,255,180,180));
             }
@@ -5434,6 +5451,7 @@ int main(void) {
         if (lavaN && !paused && frame % 4 == 0) { int i = rand() % lavaN; emit(lava[i][0] + rand() % 100 * 0.01f * (lava[i][2] - lava[i][0]), 0.1f, lava[i][1] + rand() % 100 * 0.01f * (lava[i][3] - lava[i][1]), 1, 0.5f, RGB(255,150,40), -1.5f, 2, 0.05f); }
         for (int i = 0; i < (map ? 0 : 120); i++) {
             float x = -16 - (i * 47 % 160), z = pz + (i * 31 % 41 - 20) * (1 - x * 0.02f);
+            if (opt && !inView(x, 0, z, 1.5f)) continue;
             float a = fmaxf(0, sinf(clockT * 2.5f + i * 1.9f));
             flat(x, z, x + 0.25f, z + 1.3f, 0.02f, RGBA(255,200,130, a * 170));
         }
@@ -5460,8 +5478,7 @@ int main(void) {
         glDisable(GL_BLEND);
         glEnable(GL_DEPTH_TEST);
         glDisable(GL_FOG);
-        glDepthMask(GL_FALSE);
-        bakedView();
+        glDepthMask(GL_FALSE); actorCull = 0;
         glBindBuffer(GL_ARRAY_BUFFER, bkDyn);             /* everything that moves goes to the GPU once */
         glBufferData(GL_ARRAY_BUFFER, nv * sizeof(Vert), dbuf, GL_DYNAMIC_DRAW);
         glBindBuffer(GL_ARRAY_BUFFER, 0);
@@ -5479,7 +5496,7 @@ int main(void) {
                 if (painted) { glDisable(GL_FOG); glDepthMask(GL_FALSE); bakedSky(skyX, skyZ); glDepthMask(GL_TRUE); glEnable(GL_FOG); }
                 bakedLayer(1, 1);
                 MOVING(skyN + seaN, zedN - seaN);
-                drawActors();
+                drawActors(1);
                 glPopMatrix();
                 glClear(GL_DEPTH_BUFFER_BIT);
                 bakedGloss(px, pz, gloss);
@@ -5492,7 +5509,7 @@ int main(void) {
             draw(0, floorN, aboveN);
             glBindBuffer(GL_ARRAY_BUFFER, 0);
             MOVING(skyN + seaN, zedN - seaN);
-            drawActors();
+            drawActors(1);
             glPopMatrix();
             glClear(GL_DEPTH_BUFFER_BIT);
             /* 2. lay the floor over it, see-through: more mirror further away (Fresnel) */
@@ -5520,7 +5537,7 @@ int main(void) {
             glBindBuffer(GL_ARRAY_BUFFER, 0);
         }
         MOVING(skyN, zedN);
-        drawActors();
+        drawActors(0);
 
         /* shadows: depth test stops overlaps from darkening twice */
         glEnable(GL_BLEND); glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);

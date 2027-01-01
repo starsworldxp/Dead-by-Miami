@@ -8,6 +8,7 @@
 static int bkOn, bkSky, bkChunks, bkVerts, bkTinted;
 static GLuint bkVbo, bkNear, bkDyn, bkDome, bkTex[4];          /* textures: floor, wall, sky, character light */
 static BChunk bkChunk[700];
+static int bkFloorN; static float bkFarK;
 static BVert *bkFloor;                                         /* floor kept in memory for the mirror's see-through edges */
 static unsigned char bkProbe[BK_PROBE * BK_PROBE * 2 * 4];
 #define DOMEA 32
@@ -73,7 +74,7 @@ static int bakedLoad(int m, unsigned char *work, int size) {
             const unsigned char *v = work + h.chunks * sizeof(BChunk); int floorV = 0;
             for (int i = 0; i < bkChunks; i++) if (bkChunk[i].layer == 0) floorV = bkChunk[i].first + bkChunk[i].count;      /* floor chunks come first */
             bkFloor = malloc((floorV + 1) * sizeof(BVert)); if (!bkFloor) return 0;
-            memcpy(bkFloor, v, floorV * sizeof(BVert));
+            memcpy(bkFloor, v, floorV * sizeof(BVert)); bkFloorN = floorV; bkFarK = -1;
             glBindBuffer(GL_ARRAY_BUFFER, bkVbo); glBufferData(GL_ARRAY_BUFFER, h.verts * sizeof(BVert), v, GL_STATIC_DRAW); glBindBuffer(GL_ARRAY_BUFFER, 0);
         } else if (b == BK_FLOOR || b == BK_WALL) {
             int mips = b == BK_FLOOR ? BK_MIPS : 1; const unsigned char *p = work;
@@ -105,6 +106,11 @@ static void bakedView(void) {
     float p[16], v[16], m[16]; glGetFloatv(GL_PROJECTION_MATRIX, p); glGetFloatv(GL_MODELVIEW_MATRIX, v);
     for (int c = 0; c < 4; c++) for (int r = 0; r < 4; r++) { m[c * 4 + r] = 0; for (int k = 0; k < 4; k++) m[c * 4 + r] += p[k * 4 + r] * v[c * 4 + k]; }
     for (int i = 0; i < 5; i++) for (int c = 0; c < 4; c++) bkPlane[i][c] = m[c * 4 + 3] + (i & 1 ? -1 : 1) * m[c * 4 + i / 2];   /* left right bottom top near */
+    for (int i = 0; i < 5; i++) { float *q = bkPlane[i], l = 1 / sqrtf(q[0] * q[0] + q[1] * q[1] + q[2] * q[2]); for (int c = 0; c < 4; c++) q[c] *= l; }     /* true distances, for inView */
+}
+static int inView(float x, float y, float z, float r_) {
+    for (int i = 0; i < 5; i++) { const float *p = bkPlane[i]; if (p[0] * x + p[1] * y + p[2] * z + p[3] < -r_) return 0; }
+    return 1;
 }
 static int seen(const BChunk *c, int flip) {
     float lo = flip ? -c->hi[1] : c->lo[1], hi = flip ? -c->lo[1] : c->hi[1];
@@ -150,6 +156,11 @@ static void bakedGloss(float px, float pz, float gloss) {
         const BChunk *c = &bkChunk[i];
         if (c->layer || !seen(c, 0) || n + c->count > 140000) continue;
         float k = gloss * 255;
+        if (opt) {                                       /* past 26 m the see-through amount no longer changes: copy it ready-made */
+            float cx = fmaxf(c->lo[0] - px, fmaxf(0, px - c->hi[0])), cz = fmaxf(c->lo[2] - pz, fmaxf(0, pz - c->hi[2]));
+            if (bkFarK != k) { bkFarK = k; unsigned a = (unsigned)(255 - k * 1.3f) << 24; for (int j = 0; j < bkFloorN; j++) bkFloor[j].c = (bkFloor[j].c & 0xFFFFFF) | a; }
+            if (cx * cx + cz * cz >= 676) { memcpy(near_ + n, bkFloor + c->first, c->count * sizeof(BVert)); n += c->count; continue; }
+        }
         for (int j = c->first; j < c->first + c->count; j++) {
             BVert v = bkFloor[j]; float dx = v.x - px, dz = v.z - pz, d = (dx * dx + dz * dz) * (1 / 676.0f);
             v.c = (v.c & 0xFFFFFF) | (unsigned)(255 - k * (0.55f + 0.75f * (d < 1 ? d : 1))) << 24; near_[n++] = v;
