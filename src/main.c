@@ -1242,6 +1242,11 @@ static unsigned lit(unsigned base, float x, float z, float amb) {
     for (int c = 0; c < 3; c++) o[c] = fminf(255, ((base >> (c * 8)) & 255) * L[c]);
     return RGB(o[0], o[1], o[2]);
 }
+/* the same, with as many sides as its thickness deserves */
+static void tubeFit(float ax, float ay, float az, float ar, float bx, float by, float bz, float br, float depth, unsigned c) {
+    float r = ar > br ? ar : br; int keep = sides; sides = r < 0.05f ? 4 : r < 0.13f ? 5 : r < 0.26f ? 7 : r < 0.5f ? 10 : r < 1.3f ? 14 : 20; if (keep < sides) sides = keep;
+    tube(ax, ay, az, ar, bx, by, bz, br, depth, c); sides = keep;
+}
 static void solid(int x0, int z0, int x1, int z1, float h) {
     for (int i = x0; i < x1; i++) for (int j = z0; j < z1; j++) height[i][j] = h;
 }
@@ -3422,6 +3427,7 @@ static void fireplace(float x, float z, float y) {
     for (int k = 0; k < 5; k++) { model(0, 0, 0); oy = y; tube(x + 1.3f + k * 0.35f, 0.2f, z + 1.06f, 0.16f, x + 1.3f + k * 0.35f, 0.55f + (k % 2) * 0.3f, z + 1.06f, 0.01f, 1, k & 1 ? RGB(255,200,60) : RGB(255,120,30)); oy = 0; }
     addGlow(x + 2, y + 0.7f, z + 1.2f, 1.8f, RGBA(255,140,50,120), 0);
 }
+#include "station.h"
 static void frostline(void) {
     const unsigned TIMBER = RGB(146,92,56), TIMBER2 = RGB(108,66,42), STONE = RGB(128,126,136), SNOW = RGB(238,244,255);
     model(0, 0, 0);
@@ -3931,7 +3937,7 @@ static void splatStreet(void) {
     addChest(44, 0, 86); addChest(101, 0, 57); addChest(56, 3.22f, 66); addChest(88, 3.22f, 86); addChest(76, 0, 86);
     startAt(72, 68);
 }
-static const unsigned SKY[19][4] = {{RGB(255,186,128),RGB(236,150,122),RGB(146,120,142),RGB(74,84,122)},
+static const unsigned SKY[20][4] = {{RGB(255,186,128),RGB(236,150,122),RGB(146,120,142),RGB(74,84,122)},
         {RGB(45,40,70),RGB(35,31,56),RGB(21,19,37),RGB(12,10,24)},
         {RGB(222,178,124),RGB(186,140,100),RGB(126,98,82),RGB(66,58,60)},
         {RGB(255,200,150),RGB(205,179,165),RGB(139,151,185),RGB(90,130,200)},
@@ -3949,7 +3955,8 @@ static const unsigned SKY[19][4] = {{RGB(255,186,128),RGB(236,150,122),RGB(146,1
         {RGB(238,184,148),RGB(206,158,142),RGB(140,132,150),RGB(84,94,122)},
         {RGB(96,122,108),RGB(70,92,84),RGB(40,56,56),RGB(18,28,34)},
         {RGB(150,158,164),RGB(122,132,142),RGB(84,94,106),RGB(52,60,72)},
-        {RGB(70,30,90),RGB(49,21,66),RGB(23,11,35),RGB(3,3,12)}};
+        {RGB(70,30,90),RGB(49,21,66),RGB(23,11,35),RGB(3,3,12)},
+        {RGB(188,206,226),RGB(154,178,206),RGB(108,136,172),RGB(66,92,130)}};
 #include "bakefmt.h"
 #ifndef BK_DIR
 #define BK_DIR "app0:maps"
@@ -3987,6 +3994,7 @@ static void load(int m, GLuint vbo) {
     else if (m == 10) candyLand();
     else if (m == 16) playAsZombie();
     else if (m == 17) splatStreet();
+    else if (m == 19) lastSignal();
     else neonalley();
     if (m == 8) car(70, 54, RGB(235,45,60));
     if (m && !ownStart) { startX = 72; startZ = 52; while (startZ < 120 && height[(int)startX][(int)startZ] > 0.5f) startZ++; }
@@ -4003,6 +4011,7 @@ static void load(int m, GLuint vbo) {
     glFinish(); tm.make = msNow() - t0;
     if (bakedLoad(m, (unsigned char *)sbuf, sizeof(sbuf))) { worldN = nv = shadN = 0; dressFloors(m); }   /* its shadows are in the light already */
     else { cornerShade(); dressFloors(m); splitWorld(); }
+    matSheet(m == 19);
 #endif
     memcpy(sbuf + nv, spill, spillN * sizeof(Vert)); nv += spillN;
     memcpy(sbuf + nv, shad, shadN * sizeof(Vert)); nv += shadN;
@@ -4105,11 +4114,17 @@ static int reach(int x, int z, int l, int u, int v) {
 /* The whole map is flooded outwards from the player. A full flood in one go cost a visible hitch, so while
  * playing it is spread over several frames into a second buffer, and skipped while the player stays in one cell. */
 static int pathQ[G * G * 2], pathHead, pathTail, pathCell = -1, (*pathTo)[G][G];
+/* the station: cells the dead can walk to. Standing on a crate, a desk or a railing is no escape: they gather round it, climb and grab */
+static unsigned char walkOk[2][G][G]; static int perch;
 static void pathStart(float px, float py, float pz) {
     int sx = fminf(G - 1, fmaxf(0, px)), sz = fminf(G - 1, fmaxf(0, pz)), sl = layerAt(sx, sz, py), cell = (sx * G + sz) * 2 + sl;
     if (pathTo || cell == pathCell) return;
     pathTo = flow == flowBuf[0] ? flowBuf[1] : flowBuf[0]; pathCell = cell; pathHead = 0; pathTail = 1;
     memset(pathTo, 0, sizeof(flowBuf[0])); pathTo[sl][sx][sz] = 1; pathQ[0] = cell;
+    perch = map == 19 && !walkOk[sl][sx][sz];
+    if (perch) for (int a = -3; a <= 3; a++) for (int b = -3; b <= 3; b++) for (int k = 0; k < 2; k++) {
+        int u = sx + a, v = sz + b; if (u < 1 || v < 1 || u >= G - 1 || v >= G - 1 || !walkOk[k][u][v] || pathTo[k][u][v] || fabsf(floorL(u, v, k) - py) > 2.4f) continue;
+        pathTo[k][u][v] = 2; pathQ[pathTail++] = (u * G + v) * 2 + k; }
 }
 static void pathStep(int budget) {
     static const int d[4][2] = {{1,0},{-1,0},{0,1},{0,-1}};
@@ -4306,8 +4321,21 @@ static float roundSpeed(int w) { return fminf(5.6f, 1.75f + (w - 1) * 0.45f); }
 
 /* pick a clear, reachable spot away from the player; returns 0 if none found this frame */
 static float spawnY;
+static float seeX, seeY, seeZ, seeYaw;          /* where the player stands and looks */
+static int inSight(float x, float z, float y) {
+    float dx = x - seeX, dz = z - seeZ, d = sqrtf(dx * dx + dz * dz), eye = seeY + 1.7f; if (d < 1) return 1;
+    if ((dx * sinf(seeYaw) + dz * cosf(seeYaw)) / d < 0.42f) return 0;                                       /* well outside the screen */
+    for (float t = 1; t < d; t += 0.7f) { int i = seeX + dx * t / d, j = seeZ + dz * t / d; float h = eye + (y + 1.6f - eye) * t / d, r = roofH[i][j];
+        if (height[i][j] > h && !(pane[i][j] & 1)) return 0; if (r > 0 && ((eye > r) != (y + 1.6f > r)) && fabsf(h - r) < 0.35f) return 0; if (r > 0 && h > r && upB[i][j] > h && !(pane[i][j] & 2)) return 0; }
+    return 1;
+}
 static int spawnSpot(float px, float pz, float *x, float *z) {
     float nearest = map ? 12 : 18;
+    if (map == 19) for (int k = 0; k < 40; k++) {         /* out of the snow at the edges, the vents and the back rooms, and never where you are looking */
+        const float *p = arrive[rand() % 13]; float a = p[0] + frand(1.6f), b = p[1] + frand(1.6f), d = (a - px) * (a - px) + (b - pz) * (b - pz);
+        if (d < 15 * 15 || (k < 26 && d > 52 * 52) || !flow[0][(int)a][(int)b]) continue; probe = 0; if (fabsf(under(a, b)) > 0.05f || inSight(a, b, 0)) continue;
+        *x = a; *z = b; spawnY = 0; return 1;
+    }
     for (int k = 0; k < 60; k++) {
         float a = 2 + rand() % 140 + 0.5f, b = 2 + rand() % 140 + 0.5f;
         float d = (a - px) * (a - px) + (b - pz) * (b - pz);
@@ -4318,6 +4346,7 @@ static int spawnSpot(float px, float pz, float *x, float *z) {
         if (map == 5 && y > -2.9f && fabsf(y) > 0.05f && fabsf(y - 3.2f) > 0.05f) continue;
         probe = y;
         if (!flow[l][(int)a][(int)b] || (map != 14 && fabsf(under(a, b) - y) > 0.05f) || onLava(a, b)) continue;
+        if ((map == 19 || map == 1) && k < 50 && inSight(a, b, y)) continue;
         *x = a; *z = b; spawnY = map == 14 ? under(a, b) : y;
         return 1;
     }
@@ -4350,7 +4379,7 @@ static void playl(int id, float vol);
 /* moves, spawns and attacks; returns damage done to the player this frame */
 static void emit(float x, float y, float z, int n, float spd, unsigned c, float grav, float life, float size);
 static float zombiesUpdate(float px, float py, float pz, float dt, int frame, int canBite, int *aliveOut) {
-    int alive = 0, standing = 0;
+    int alive = 0, standing = 0; seeX = px; seeY = py; seeZ = pz;
     float bitten = 0;
     for (int i = 0; i < MAXZ; i++) standing += zed[i].hp > 0;
     lastOne = left == 0 && standing == 1;
@@ -4464,7 +4493,10 @@ static float zombiesUpdate(float px, float py, float pz, float dt, int frame, in
         if (map == 3 && e->leap < 0) e->leap = fminf(0, e->leap + dt);
         if (map == 3 && e->leap == 0 && e->strict <= 0 && dist > 2.6f && dist < 5.2f && fabsf(py - e->y) < 1.3f && (frame + i) % 9 == 0 && rand() % 3 == 0 && clearLine(e->x, e->z, px, pz)) {
             float q = fminf(8.5f, (dist - 0.5f) / (LEAP - LEAP_UP)); e->leap = LEAP; e->lvx = dx / dist * q; e->lvz = dz / dist * q; if (rand() % 2) playl(L_HISS, fminf(0.8f, 2.4f / dist)); }
-        if (dist * dist > 1.4f || fabsf(py - e->y) >= 1) {
+        int climb = perch && dist < 4.6f && fabsf(py - e->y) < 2.5f;
+        if (climb && dist * dist > 0.8f) { tx = px; tz = pz; e->yaw = atan2f(dx, dz); walk(&e->x, &e->z, e->y + 1.1f, dx / dist * s, dz / dist * s); }
+        if (climb && dist * dist > 1.4f) { }
+        else if (dist * dist > 1.4f || fabsf(py - e->y) >= (map == 19 ? 2.3f : 1)) {
             float yaw_ = e->strict > 0 ? atan2f(mx, mz) : e->yaw;
             walk(&e->x, &e->z, e->y, sinf(yaw_) * s, cosf(yaw_) * s);
         } else if (canBite && e->atk <= 0) {
@@ -4650,7 +4682,7 @@ int main(void) {
     glFogi(GL_FOG_MODE, GL_EXP2);
     glFogf(GL_FOG_DENSITY, 0.011f);
     glFogfv(GL_FOG_COLOR, fog);
-    static const GLfloat fogs[19][4] = {{0.97f,0.67f,0.49f,1},
+    static const GLfloat fogs[20][4] = {{0.97f,0.67f,0.49f,1},
         {0.18f,0.16f,0.27f,1},
         {0.81f,0.63f,0.44f,1},
         {1.00f,0.78f,0.59f,1},
@@ -4668,7 +4700,8 @@ int main(void) {
         {0.88f,0.68f,0.57f,1},
         {0.33f,0.43f,0.38f,1},
         {0.54f,0.57f,0.60f,1},
-        {0.27f,0.12f,0.35f,1}};
+        {0.27f,0.12f,0.35f,1},
+        {0.66f,0.74f,0.84f,1}};
 
     float px = 52, pz = 52, py = 0, vy = 0, yaw = 0, pitch = 0, health, hurt, cool, reload;
     float recoil = 0, marker = 0, bob = 0;
@@ -4707,7 +4740,7 @@ int main(void) {
             }
             streak = strikes = blood = 0; banner = 0; memset(upg, 0, sizeof(upg)); sprinting = 0; memset(part, 0, sizeof(part));
             riding = chair = 0; svx = svz = svy = 0;
-            static int barsFor = -1; if (barsFor != loadN) { barsFor = loadN; unsigned t = msNow(); placeBars(); tm.bars = msNow() - t; }
+            static int barsFor = -1; if (barsFor != loadN) { barsFor = loadN; unsigned t = msNow(); placeBars(); if (map == 19) { perch = 0; memset(walkOk, 1, sizeof(walkOk)); pathfind(startX, 0, startZ); for (int l = 0; l < 2; l++) for (int i = 0; i < G; i++) for (int j = 0; j < G; j++) walkOk[l][i][j] = flow[l][i][j] > 0; } tm.bars = msNow() - t; }
             memset(perk, 0, sizeof(perk)); memset(own, 0, sizeof(own)); if (sav.loaded || !fighting()) for (int i = 0; i < 5; i++) own[i] = 1; else own[5] = 1;
             memset(drop, 0, sizeof(drop)); heat = vice = 0; dropsLeft = 3; deadeye = cash = sayLeft = crateT = 0; calm = 0; crateMove(); knifeT = 0; kills = 0; showWave = 4.5f; if (fighting() && !menu) playl(L_START, 1);
             if (map == 99) { yaw = PI; pitch = 0; }
@@ -5225,7 +5258,7 @@ int main(void) {
                 }
             }
             if (map != 6 && map != 9) {
-                float bite = zombiesUpdate(px, py, pz, dt, frame, (drive < 0 || fabsf(cars[drive].v) < 3) && !fly, &alive)   /* a parked car is no hiding place */;
+                float bite = (seeYaw = yaw, zombiesUpdate(px, py, pz, dt, frame, (drive < 0 || fabsf(cars[drive].v) < 3) && !fly, &alive))   /* a parked car is no hiding place */;
                 if (bite > 0) {
                     float soak = fminf(shield, bite); shield -= soak; health -= bite - soak; streak = 0; if (vice <= 0) heat *= 0.6f;
                     hurt = 4; hitX = biteX; hitZ = biteZ; hitT = 1.2f; play(S_HURT); voiceAt(V_BITE, biteX, py, biteZ, px, py, pz, yaw, 1, 1.2f); pitch += frand(0.03f); yaw += frand(0.04f);
@@ -5273,6 +5306,10 @@ int main(void) {
             }
             if (health < 40 && (beatT -= dt) <= 0) { playl(L_HEART, 1); beatT = 0.5f + health * 0.012f; }
             ambVol = !fighting() ? 0 : (blood ? 0.9f : (calm > 0 ? 0.35f : 0.55f));
+            if (map == 19) {                         /* wind over the snow, muffled indoors; the last generator still turning over in its hall */
+                int ix = px, iz = pz, in = roomAt(px, py + 1, pz, 0) > 0 || (roofH[ix][iz] > 0 && py < roofH[ix][iz] - 1); static float hush = 1; hush += ((in ? 0.45f : 1.25f) - hush) * fminf(1, dt * 3); ambVol *= hush;
+                if (drive < 0 && !fly) { float d = sqrtf((px - 39.5f) * (px - 39.5f) + (pz - 92.5f) * (pz - 92.5f)); engType = 0; engHz = 31 + sinf(clockT * 1.7f) * 0.7f; engVol = d > 30 ? 0 : 0.55f / (1 + d * d * 0.02f) * (roomAt(px, py + 1, pz, 0) == 4 ? 1 : 0.5f); }
+            }
             hurt -= dt;
             if (hurt <= 0) health = fminf(maxHp, health + (fighting() ? 45 : 25) * dt);
             if (wave != lastWave) {                  /* chests refill each wave */
@@ -5314,7 +5351,7 @@ int main(void) {
         int fpv = (drive >= 0 && (carFP || isBike[drive])) || (riding && gear == 3);
         { static const GLfloat redFog[4] = {0.45f, 0.04f, 0.1f, 1};
           glFogfv(GL_FOG_COLOR, blood ? redFog : fogs[map]); }
-        glFogf(GL_FOG_DENSITY, map == 18 ? (menu ? 0.008f : 0.02f) : map == 17 ? 0.011f : (map == 15 || map == 5 ? 0.004f : (map ? 0.006f : 0.009f)));
+        glFogf(GL_FOG_DENSITY, map == 18 ? (menu ? 0.008f : 0.02f) : map == 17 || map == 19 ? (map == 19 ? 0.0075f : menu ? 0.006f : 0.011f) : (map == 15 || map == 5 ? 0.004f : (map ? 0.006f : 0.009f)));
         float cx0 = map ? 72 : 52, cz0 = map ? 72 : 52, orbit = clockT * 0.15f;
         if (map == 6) { float sh = nudgeT > 0 ? sinf(nudgeT * 90) * 0.5f : 0; gluLookAt(72 + sh, 29, camZ - 27, 72 + sh, 0, camZ, 0, 1, 0); }
         else if (menu && map == 9) gluLookAt(72 + sinf(orbit) * 16, 13, 46, 72, 3, 100, 0, 1, 0);
@@ -5322,6 +5359,7 @@ int main(void) {
         else if (menu && (map == 3 || map == 4 || map == 7 || map == 8)) gluLookAt(72 + sinf(orbit) * 27, 8.5f, 72 + cosf(orbit) * 27, 72, 0.5f, 72, 0, 1, 0);
         else if (menu && map == 17) gluLookAt(72 + sinf(orbit) * 24, 21, 72 + cosf(orbit) * 24, 72, 1, 72, 0, 1, 0);
         else if (menu && map == 14) gluLookAt(72 + sinf(orbit) * 45, 40, 20 + cosf(orbit) * 16, 72, 8, 84, 0, 1, 0);
+        else if (menu && map == 19) gluLookAt(72 + sinf(orbit) * 50, 19, 70 + cosf(orbit) * 46, 72, 6.5f, 72, 0, 1, 0);
         else if (menu && map == 5) gluLookAt(72 + sinf(orbit) * 66, 36, 72 + cosf(orbit) * 66, 72, 0, 72, 0, 1, 0);
         else if (menu && map == 4) gluLookAt(72 + sinf(orbit) * 27, 8.5f, 72 + cosf(orbit) * 27, 72, 0.5f, 72, 0, 1, 0);
         else if (menu) gluLookAt(cx0 + sinf(orbit) * 55, 34, cz0 + cosf(orbit) * 55, cx0, 2, cz0, 0, 1, 0);
@@ -5331,7 +5369,7 @@ int main(void) {
         else if (drive >= 0 && !fpv) gluLookAt(px - sinf(yaw) * (map == 8 ? 3 : 7), map == 8 ? 1.5f : 3.6f, pz - cosf(yaw) * (map == 8 ? 3 : 7), px + sinf(yaw) * 3, 1, pz + cosf(yaw) * 3, 0, 1, 0);
         else gluLookAt(px, ey, pz, px + lookX, ey + lookY, pz + lookZ, 0, 1, 0);
 
-        nv = 0; bakedView(); actorCull = 1;
+        nv = 0; bakedView(); if (menu) { roomsSeen = ~0u; eyeX = eyeZ = 72; } else roomsView(px, ey, pz); actorCull = 1;
         actorClear(); camX = px; camZ_ = pz;
         static Vert zshad[90000];
         int zs = 0;
@@ -5344,6 +5382,7 @@ int main(void) {
         if (map == 11) drawTrain();
         if (map == 5) drawSea(clockT);
         int seaN = nv - skyN;                            /* the sea lies below deck: keep it out of the mirror */
+        if (map == 19) drawSignal(clockT, menu ? 72 : px, menu ? 12 : py, menu ? 70 : pz, menu);
         if (map == 14) drawFrost(clockT, menu ? 72 : px, menu ? 70 : pz);
         catN = coN = 0; if (map == 3 && !menu) { catStart(); catsBuild(paused ? 0 : dt, yaw, zshad, &zs, 90000); }
         for (int i = 0; i < MAXZ; i++) {

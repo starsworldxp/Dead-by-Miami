@@ -48,6 +48,21 @@ static void texSetup(int wrap, int min) {
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, wrap); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, min); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
 }
+/* brick, concrete, planks, sand...: one sheet for every map, and a second one (ice, frosted panels, tread plate, lab tiles) for the Arctic station */
+static void matSheet(int which) {
+    static int have = -1; if (which == have) return;
+    int size = 0; for (int k = 0; k < BK_MATMIPS; k++) size += (BK_MATS >> k) * (BK_MATS >> k) / 2;
+    unsigned char *p = (unsigned char *)sbuf + sizeof(sbuf) - size; Disk f = dopen(which ? BK_DIR "/mats2.bin" : BK_DIR "/mats.bin"); if (!DOK(f)) return;
+    if (dread(f, p, size)) {
+        if (!bkMatTex) glGenTextures(1, &bkMatTex); glBindTexture(GL_TEXTURE_2D, bkMatTex);
+        for (int k = 0; k < BK_MATMIPS; k++) { int w = BK_MATS >> k; glCompressedTexImage2D(GL_TEXTURE_2D, k, GL_COMPRESSED_RGB_S3TC_DXT1_EXT, w, w, 0, w * w / 2, p); p += w * w / 2; sceGxmTransferFinish(); }
+#ifdef GL_TEXTURE_MAX_LEVEL
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, BK_MATMIPS - 1);
+#endif
+        texSetup(GL_CLAMP_TO_EDGE, GL_LINEAR_MIPMAP_NEAREST); glBindTexture(GL_TEXTURE_2D, 0); bkMat = 1; have = which;
+    }
+    dclose(f);
+}
 static void bakedInit(void) {
     glGenBuffers(1, &bkVbo); glGenBuffers(1, &bkNear); glGenBuffers(1, &bkDyn); glGenBuffers(1, &bkDome); glGenTextures(4, bkTex);
     static BVert dome[DOMEA * DOMEE * 4]; int n = 0;
@@ -56,21 +71,7 @@ static void bakedInit(void) {
         float a = u * 2 * PI, e = (-6 + 96 * v) * PI / 180;
         BVert b = {cosf(a) * cosf(e) * 300, sinf(e) * 300, sinf(a) * cosf(e) * 300, 0xFFFFFFFFu, u * BK_UV, v * BK_UV, 0, 0}; dome[n++] = b;
     }
-    {   /* brick, concrete, planks, sand...: one sheet for every map, read once at the start */
-        int size = 0; for (int k = 0; k < BK_MATMIPS; k++) size += (BK_MATS >> k) * (BK_MATS >> k) / 2;
-        unsigned char *p = (unsigned char *)sbuf; Disk f = dopen(BK_DIR "/mats.bin");
-        if (DOK(f)) {
-            if (size <= (int)sizeof(sbuf) && dread(f, p, size)) {
-                glGenTextures(1, &bkMatTex); glBindTexture(GL_TEXTURE_2D, bkMatTex);
-                for (int k = 0; k < BK_MATMIPS; k++) { int w = BK_MATS >> k; glCompressedTexImage2D(GL_TEXTURE_2D, k, GL_COMPRESSED_RGB_S3TC_DXT1_EXT, w, w, 0, w * w / 2, p); p += w * w / 2; sceGxmTransferFinish(); }
-#ifdef GL_TEXTURE_MAX_LEVEL
-                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, BK_MATMIPS - 1);
-#endif
-                texSetup(GL_CLAMP_TO_EDGE, GL_LINEAR_MIPMAP_NEAREST); glBindTexture(GL_TEXTURE_2D, 0); bkMat = 1;
-            }
-            dclose(f);
-        }
-    }
+    matSheet(0);
     glBindBuffer(GL_ARRAY_BUFFER, bkDome); glBufferData(GL_ARRAY_BUFFER, sizeof(dome), dome, GL_STATIC_DRAW); glBindBuffer(GL_ARRAY_BUFFER, 0);
 }
 /* read one map; work needs to hold the packed file and its largest block side by side */
@@ -88,7 +89,7 @@ static int bakedLoad(int m, unsigned char *work, int size) {
         if (b == BK_MESH) {
             bkChunks = h.chunks; bkVerts = h.verts; memcpy(bkChunk, work, h.chunks * sizeof(BChunk));
             const unsigned char *v = work + h.chunks * sizeof(BChunk); int floorV = 0;
-            for (int i = 0; i < bkChunks; i++) if (bkChunk[i].layer == 0) floorV = bkChunk[i].first + bkChunk[i].count;      /* floor chunks come first */
+            for (int i = 0; i < bkChunks; i++) if ((bkChunk[i].layer & 15) == 0) floorV = bkChunk[i].first + bkChunk[i].count;      /* floor chunks come first */
             bkFloor = malloc((floorV + 1) * sizeof(BVert)); if (!bkFloor) return 0;
             memcpy(bkFloor, v, floorV * sizeof(BVert)); bkFloorN = floorV; bkFarK = -1;
             glBindBuffer(GL_ARRAY_BUFFER, bkVbo); glBufferData(GL_ARRAY_BUFFER, h.verts * sizeof(BVert), v, GL_STATIC_DRAW); glBindBuffer(GL_ARRAY_BUFFER, 0);
@@ -128,7 +129,19 @@ static int inView(float x, float y, float z, float r_) {
     for (int i = 0; i < 5; i++) { const float *p = bkPlane[i]; if (p[0] * x + p[1] * y + p[2] * z + p[3] < -r_) return 0; }
     return 1;
 }
+static int inBox(const float *lo, const float *hi) { for (int i = 0; i < 5; i++) { const float *p = bkPlane[i]; if (p[0] * (p[0] > 0 ? hi[0] : lo[0]) + p[1] * (p[1] > 0 ? hi[1] : lo[1]) + p[2] * (p[2] > 0 ? hi[2] : lo[2]) + p[3] < 0) return 0; } return 1; }
+/* a room is drawn when you are in it, or when one of its openings is on screen and faces you */
+static unsigned roomsSeen; static float eyeX, eyeZ;
+static int clearTo(float x, float y, float z, float X, float Y, float Z) { float d = sqrtf((X - x) * (X - x) + (Z - z) * (Z - z)); for (float t = 1.2f; t < d - 1.6f; t += 0.45f) { float k = t / d, h = y + (Y - y) * k; int i = x + (X - x) * k, j = z + (Z - z) * k; if (i < 0 || j < 0 || i >= G || j >= G) continue; if (height[i][j] >= DK && h < 3.6f && !(pane[i][j] & 1)) return 0; if (h > 4.1f && upB[i][j] > 7 && h < 7.6f && !(pane[i][j] & 2)) return 0; } return 1; }
+static void roomsView(float x, float y, float z) {
+    roomsSeen = ~0u; eyeX = x; eyeZ = z; if (mapId != 19 || !opt) return; roomsSeen = 1;
+    int in = roomAt(x, y, z, 0.2f); roomsSeen |= 1u << in; if (in == 1 || in == 2) roomsSeen |= 6; if (in == 5 || in == 7 || in == 1) roomsSeen |= 1 << 7 | 1 << 5 | 1 << 1;
+    for (int i = 0; i < gapN; i++) { int r = gap_[i].room; if (roomsSeen >> r & 1) continue; float e = gap_[i].ax ? x : z, at = gap_[i].out > 0 ? gap_[i].lo[gap_[i].ax ? 0 : 2] : gap_[i].hi[gap_[i].ax ? 0 : 2]; if ((e - at) * gap_[i].out < 0 || !inBox(gap_[i].lo, gap_[i].hi)) continue;
+        const float *lo = gap_[i].lo, *hi = gap_[i].hi; int ok = (lo[0] - x) * (lo[0] - x) + (lo[2] - z) * (lo[2] - z) < 196; for (int k = 0; k < 6 && !ok; k++) { float u = (k % 3) * 0.46f + 0.04f, X = gap_[i].ax ? (lo[0] + hi[0]) / 2 : lo[0] + (hi[0] - lo[0]) * u, Z = gap_[i].ax ? lo[2] + (hi[2] - lo[2]) * u : (lo[2] + hi[2]) / 2; ok = clearTo(x, y, z, X, lo[1] + (k < 3 ? 0.5f : 2.2f), Z); } if (ok) roomsSeen |= 1u << r; }
+    if (roomsSeen & 1 << 1 || roomsSeen & 1 << 5) roomsSeen |= 1 << 7;
+}
 static int seen(const BChunk *c, int flip) {
+    if (c->layer > 15) { if (c->layer < 256) { if (!(roomsSeen >> (c->layer >> 4) & 1)) return 0; } else if (opt) { float dx = fmaxf(c->lo[0] - eyeX, fmaxf(0, eyeX - c->hi[0])), dz = fmaxf(c->lo[2] - eyeZ, fmaxf(0, eyeZ - c->hi[2])); if (dx * dx + dz * dz > 38 * 38) return 0; } }
     float lo = flip ? -c->hi[1] : c->lo[1], hi = flip ? -c->lo[1] : c->hi[1];
     for (int i = 0; i < 5; i++) {
         const float *p = bkPlane[i];
@@ -170,7 +183,7 @@ static void bakedLayer(int layer, int flip) {
     bakedTex(layer ? 1 : 0); if (!flip) bakedMats(1);           /* reflections go without */
     for (int i = 0; i < bkChunks; i++) {
         const BChunk *c = &bkChunk[i];
-        if (c->layer != layer || !seen(c, flip)) continue;
+        if ((c->layer & 15) != layer || !seen(c, flip)) continue;
         if (count && c->first == first + count) { count += c->count; continue; }
         if (count) quads(bkVbo, first, count);
         first = c->first; count = c->count;
@@ -183,7 +196,7 @@ static void bakedGloss(float px, float pz, float gloss) {
     static BVert near_[140000]; int n = 0;
     for (int i = 0; i < bkChunks; i++) {
         const BChunk *c = &bkChunk[i];
-        if (c->layer || !seen(c, 0) || n + c->count > 140000) continue;
+        if (c->layer & 15 || !seen(c, 0) || n + c->count > 140000) continue;
         float k = gloss * 255;
         if (opt) {                                       /* past 26 m the see-through amount no longer changes: copy it ready-made */
             float cx = fmaxf(c->lo[0] - px, fmaxf(0, px - c->hi[0])), cz = fmaxf(c->lo[2] - pz, fmaxf(0, pz - c->hi[2]));

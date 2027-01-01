@@ -1,5 +1,5 @@
 """Paints the 16 surface materials the baker lays over every map (4 m x 4 m each, all tile) into one 2048 x 2048 sheet.
-   Mid grey means "leave the paint alone": the game doubles the sheet and multiplies it in.   usage: mats.py out.rgba [preview.png]"""
+   Mid grey means "leave the paint alone": the game doubles the sheet and multiplies it in.   usage: mats.py out.rgba [preview.png] [station]"""
 import sys, numpy as np
 N = 496; PAD = 8; rng = np.random.default_rng(11)
 Y, X = np.mgrid[0:N, 0:N] / N                                   # 0..1 across 4 m
@@ -65,10 +65,25 @@ c = .505 + .11 * (fbm(4, 131, 6) - .5) + .30 * relief(fbm(7, 132, 5), 1) * 2 + .
 d0, d1, v = voro(60, 141, .8); h = fbm(6, 142, 7) + .5 * sm(d1, 0, .05); c = .48 + .16 * (v - .5) + relief(h, 1.1) + .16 * (fbm(18, 143) - .5) + .07 * fine - .20 * (1 - sm(d1, .0, .012)); T.append(tint(c, 1.02, 1, .97))
 # 15 leaves and cloth: soft clumps
 d0, d1, v = voro(700, 151); c = .46 + .16 * (v - .5) + .14 * sm(.03 - d0, 0, .03) + .22 * (fbm(8, 152) - .5) + .34 * (noise(110, 153) - .5) + .05 * fine; T.append(tint(c, 1, 1.02, .94))
+if sys.argv[-1] == 'station':                                   # Last Signal swaps six it does not use for its own
+    # 5 ice: deep clear patches, white pressure cracks, scratches
+    c = .50 + .16 * (fbm(4, 205, 6) - .5) + .26 * cracks(3, 206, .010) + .18 * cracks(6, 207, .006) + .10 * (noise(3, 208, 180) > .86) * noise(40, 209) + .03 * fine; T[5] = tint(c, .96, 1, 1.05)
+    # 6 tread plate: raised diamonds, scuffed, slush in the gaps
+    u, v = (X * 32) % 1 - .5, (Y * 32) % 1 - .5; odd = ((X * 32).astype(int) + (Y * 32).astype(int)) % 2; a, b = np.where(odd, u + v, u - v), np.where(odd, u - v, u + v); d = 1 - sm((a / .62) ** 2 + (b / .16) ** 2, .7, 1.1)
+    wet = sm(fbm(5, 211, 6), .52, .66); c = .47 + .16 * d + relief(d, .10) + .08 * (fbm(7, 212) - .5) + .04 * fine; T[6] = mix(tint(c, 1, 1, 1.01), tint(.66 + .10 * (fbm(20, 213) - .5), .98, 1, 1.03), wet * .6 * (1 - d * .6))
+    # 1 quilted frost
+    c = .50 + .20 * (fbm(9, 221, 6) - .5) + .10 * (noise(90, 222) - .5); T[1] = tint(c, .99, 1, 1.02)
+    # 10 insulated wall panels 1 m wide: pressed ribs, bolt heads, frost creeping up from the joints
+    px, py = (X * 4) % 1, (Y * 2) % 1; j = np.minimum(np.minimum(px, 1 - px), np.minimum(py, 1 - py) * 2); rib = .5 + .5 * np.cos((X * 4 % 1) * 6 * 2 * np.pi); bolt = (np.hypot((px - np.round(px * 1) * 1 + .0) * 1 + np.where(px > .5, .06, -.06), ((Y * 8) % 1 - .5) / 2) < .018) * 1.
+    frost = sm(.16 - j + .32 * (fbm(6, 231, 6) - .5), -.02, .16); streak = sm(noise(70, 232, 3), .62, .95); c = .50 + .035 * rib + .07 * (fbm(6, 233) - .5) + .03 * fine - .20 * (1 - sm(j, .008, .024)) + .16 * bolt - .09 * streak; T[10] = mix(tint(c, 1, 1, 1.01), tint(.74 + .12 * (noise(120, 234) - .5), .97, 1, 1.04), frost * .7)
+    # 11 lab floor: 50 cm vinyl tiles, scuffs, grime in the joints, boot marks
+    fx, fy = (X * 8) % 1, (Y * 8) % 1; d = np.minimum(np.minimum(fx, 1 - fx), np.minimum(fy, 1 - fy)); r = np.random.default_rng(241).random((8, 8))[(Y * 8).astype(int), (X * 8).astype(int)]; c = .53 + .035 * (r - .5) + .05 * (noise(60, 242, 9) - .5) - .16 * (1 - sm(d, .008, .03)) - .10 * sm(fbm(5, 243, 6), .54, .72) - .10 * cracks(5, 244, .006) + .02 * fine; T[11] = tint(c, 1.01, 1, .97)
+    # 12 open grating: bearing bars and cross rods over the dark
+    gx, gy = np.abs((X * 48) % 1 - .5), np.abs((Y * 16) % 1 - .5); bar = np.maximum(1 - sm(gx, .13, .22), 1 - sm(gy, .07, .12)); ice = sm(fbm(7, 251, 6), .55, .70); T[12] = mix(mix(tint(np.full((N, N), .12), .9, 1, 1.15), tint(.66 + .10 * (fbm(9, 252) - .5), 1, 1, 1.02), bar), tint(.80 + .05 * fine, .98, 1, 1.03), ice * .75)
 sheet = np.zeros((2048, 2048, 4), np.uint8); sheet[..., 3] = 255
 for i, t in enumerate(T):
-    t = np.clip(t, 0, 1); t = t if i == 12 else t * (.5 / t.mean((0, 1)).mean())               # each one averages out to mid grey
+    t = np.clip(t, 0, 1); t = t if i == 12 and sys.argv[-1] != 'station' else t * (.5 / t.mean((0, 1)).mean())               # each one averages out to mid grey
     t = np.pad(t, ((PAD, PAD), (PAD, PAD), (0, 0)), 'wrap'); y, x = i // 4 * 512, i % 4 * 512; sheet[y:y + 512, x:x + 512, :3] = (np.clip(t, .02, .98) * 255 + .5).astype(np.uint8)
 sheet[-8:, -8:, :3] = 128                                      # a spot with no material at all, for lamps and signs
 open(sys.argv[1], 'wb').write(sheet.tobytes())
-if len(sys.argv) > 2: from PIL import Image; Image.fromarray(sheet[..., :3]).save(sys.argv[2])
+if len(sys.argv) > 2 and sys.argv[2] != 'station': from PIL import Image; Image.fromarray(sheet[..., :3]).save(sys.argv[2])

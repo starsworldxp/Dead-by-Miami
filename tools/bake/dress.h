@@ -174,7 +174,7 @@ static void dressRink(void) {
 static void dressYacht(void) { papers(20, 20, 124, 124, 0, 60, 4); }
 static void dressMap(int m) {
     model(0, 0, 0); oy = 0; int keepN = lampN;
-    if (m == 0) dressMiami(); else if (m == 17) dressSplash(); else if (m == 14) dressFrost(); else if (m == 15) dressSkyline(); else if (m == 4) dressRink(); else if (m == 5) dressYacht();
+    if (m == 0) dressMiami(); else if (m == 17) dressSplash(); else if (m == 14) dressFrost(); else if (m == 19) { range_(0.12f, 3.02f, 64, 250, 104, 130, 18, 1); range_(3.02f, 6.40f, 100, 260, 62, 110, 12, 1); } else if (m == 15) dressSkyline(); else if (m == 4) dressRink(); else if (m == 5) dressYacht();
     else if (m == 2 || m == 11 || m == 12 || m == 13 || m == 16 || m == 18) {
         wallsD(20, 20, 124, 124, 2.2f, 12, 5, m * 31, m == 12 ? RGB(168,140,112) : RGB(140,136,130)); papers(20, 20, 124, 124, 0, m == 12 ? 120 : 300, m);
         for (int k = 0; k < 40; k++) { float x = 26 + 92 * df(m, k), z = 26 + 92 * df(m + 50, k); if (height[(int)x][(int)z] < 0.1f) rubbleD(x, z, 0, 0.9f, 7, k * 7 + m, m == 12 || m == 2 ? RGB(150,120,92) : grey(0.48f)); }

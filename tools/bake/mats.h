@@ -11,6 +11,23 @@ static int pickMat(int m, const Quad *q, V3 al) {
     if (q->glow || area < 0.012f) return M_PLAIN;
     float tallest = 0; for (int k = 0; k < 4; k++) tallest = fmaxf(tallest, fabsf(q->v[k].y - q->v[0].y));
     if (up < 0.1f && tallest > 7 && thin > 5 && ((m == 15 && cy < 60 && (cy < -2 || out || fmaxf(fabsf(cx - 72), fabsf(cz - 72)) > 46)) || (m == 0 && (cx > 145 || cz < -1 || cz > 145)) || (m == 11 && out))) return M_FACADE;
+    if (m == 19) {                                               /* the station has its own sheet: M_SAND ice, M_GRASS tread plate, M_BRICK torn blankets of frost, M_SHINGLES insulated panels, M_PAVING lab tiles, M_FACADE open grating */
+        int grey_ = s < 0.13f; if (green) return q->lv == 0 || up > 0.18f ? M_LEAVES : M_PAINT;
+        if (v > 0.80f && s < 0.14f) return area > 0.25f ? M_SNOW : M_PLAIN;
+        if (q->lv == 0 && out) return v > 0.7f ? M_SNOW : M_ROCK;
+        if (h > 185 && h < 222 && s > 0.15f && v > 0.78f) return M_SAND;
+        if (up > 0.7f && h > 205 && h < 235 && v < 0.5f && area > 0.5f) return cy > 3.9f && cy < 4.1f ? M_FACADE : M_GRASS;
+        if (up > 0.7f && v > 0.7f && v < 0.8f && grey_ && area > 1 && cy < 0.1f) return M_PAVING;
+        if (up > 0.7f && v > 0.7f) return area > 1 ? M_SNOW : M_PAINT;
+        if (up > 0.7f && area > 1) return h < 50 && s > 0.2f ? M_PLANKS : M_CONCRETE;
+        if (area < 0.3f || thin < 0.2f) return M_PAINT;
+        if (!out && up < 0.1f && fabsf(q->n.x) < 0.998f && fabsf(q->n.z) < 0.998f) return M_PAINT;
+        if (h < 30 && s > 0.3f) return M_CORRUGATED;
+        if (h > 195 && h < 230 && s >= 0.12f && v > 0.6f) return M_SHINGLES;
+        if (h > 195 && h < 230 && s > 0.15f) return M_PLATE;
+        if (grey_) return area > 0.8f ? M_CONCRETE : M_PAINT;
+        return area > 1.2f && s < 0.35f ? M_PLATE : M_PAINT;
+    }
     if (up > 0.7f) {                                             /* ground, floors, tops */
         if (q->layer == 2 && m == 5 && cy < -2 && blue) return M_PLAIN;
         if (m == 4 && v > 0.75f) return M_PLAIN;                   /* ice stays clean */
@@ -63,7 +80,7 @@ static int cutQuad(const Quad *q, int mat) {
     else { U = norm3(cross3(v3(0,1,0), q->n)); V = cross3(U, q->n); if (V.y > 0) V = mul3(V, -1); if (U.x + U.z * 0.9f < 0) U = mul3(U, -1); if ((mat == M_PLANKS) && rect) { float w = 0, t = 0; for (int k = 0; k < 4; k++) { w = fmaxf(w, fabsf(dot3(sub3(P[k], P[0]), U))); t = fmaxf(t, fabsf(dot3(sub3(P[k], P[0]), V))); } if (t > w * 1.6f) { V3 x = U; U = V; V = x; } } }
     float a[4], b[4], a0 = 1e9f, a1 = -1e9f, b0 = 1e9f, b1 = -1e9f; for (int k = 0; k < 4; k++) { a[k] = dot3(P[k], U); b[k] = dot3(P[k], V); a0 = fminf(a0, a[k]); a1 = fmaxf(a1, a[k]); b0 = fminf(b0, b[k]); b1 = fmaxf(b1, b[k]); }
     float far = fmaxf(fabsf(P[0].x - 72), fabsf(P[0].z - 72)), zoom = far > 110 ? 4 : (far > 88 ? 2 : 1);      /* scenery nobody can reach: bigger tiles, fewer pieces */
-    if (mat == M_FACADE) zoom = 4;                               /* 4 m a storey */
+    if (mat == M_FACADE && mapId != 19) zoom = 4;                               /* 4 m a storey */
     float la = (a1 - a0) / zoom, lb = (b1 - b0) / zoom; if (la * lb > 16 * 1200) return -1;
     if (!rect) { float big_ = fmaxf(la, lb) / 4; if (big_ > 1) { la /= big_; lb /= big_; zoom *= big_; } }
     int na = 1, nb = 1; float oa = fitTile(a0 / zoom, la), ob = fitTile(b0 / zoom, lb);

@@ -43,7 +43,7 @@ static float lum(V3 a) { return a.x * 0.3f + a.y * 0.59f + a.z * 0.11f; }
 
 /* ---------- mood of each map ---------- */
 typedef struct { V3 sun; float sky; V3 amb; float lamps, neon, glow; int grain; } Mood;     /* grain 1 stone, 2 wood, 3 soft, 0 none */
-static const Mood mood[19] = {
+static const Mood mood[20] = {
     /* 0 Miami      */ {{1.95f,1.46f,0.92f}, 0.66f, {0.19f,0.19f,0.23f}, 1, 1.3f, 0.95f, 1},
     /* 1 trampoline */ {{0,0,0}, 0, {0.66f,0.65f,0.70f}, 1.25f, 1.5f, 1, 1},
     /* 2 Emberton   */ {{0.34f,0.20f,0.20f}, 0.50f, {0.26f,0.20f,0.24f}, 1.3f, 2.4f, 1, 1},
@@ -62,7 +62,8 @@ static const Mood mood[19] = {
     /* 15 skyline   */ {{1.50f,1.14f,0.82f}, 0.62f, {0.17f,0.18f,0.23f}, 1, 1.2f, 0.95f, 1},
     /* 16 zombie    */ {{0.16f,0.22f,0.16f}, 0.34f, {0.27f,0.31f,0.27f}, 1.3f, 1.8f, 1, 1},
     /* 17 splash    */ {{0.22f,0.23f,0.25f}, 1.0f, {0.15f,0.16f,0.18f}, 1, 1.2f, 1, 1},
-    /* 18 alley     */ {{0.18f,0.20f,0.34f}, 0.50f, {0.42f,0.38f,0.58f}, 1, 3.4f, 1, 1}};
+    /* 18 alley     */ {{0.18f,0.20f,0.34f}, 0.50f, {0.42f,0.38f,0.58f}, 1, 3.4f, 1, 1},
+    /* 19 station   */ {{0.95f,0.92f,0.90f}, 0.66f, {0.17f,0.185f,0.215f}, 1.0f, 1.5f, 0.95f, 3}};
 static const Mood *M;
 static int indoor, night;
 static const V3 SUN = {-0.5283f, 0.8128f, -0.2438f};          /* matches SUNX, SUNZ in the game */
@@ -79,7 +80,7 @@ static V3 skyAt(V3 d) {
     float e = fmaxf(0, d.y);
     V3 a = e < 0.3f ? add3(mul3(skyC[1], 1 - e / 0.3f), mul3(skyC[2], e / 0.3f)) : add3(mul3(skyC[2], 1 - (e - 0.3f) / 0.7f), mul3(skyC[3], (e - 0.3f) / 0.7f));
     float l = lum(a); a = add3(mul3(a, 0.35f), mul3(v3(l, l, l), 0.65f));     /* not too colourful, and cool against the warm sun */
-    if (M->sun.x > 0.45f) a = mulc(a, v3(0.72f, 0.92f, 1.45f));
+    if (M->sun.x > 0.45f && mapId != 19) a = mulc(a, v3(0.72f, 0.92f, 1.45f));
     return mul3(a, skyGain * (d.y < 0 ? 0.35f : 1));
 }
 
@@ -235,6 +236,7 @@ static void region(int m) {
     else if (m == 5) { fx0 = 9; fz0 = 8; fspan = 126; }
     else if (indoor) { fx0 = fz0 = 38; fspan = 68; }
     else if (m == 18) { fx0 = fz0 = 12; fspan = 120; }
+    else if (m == 19) { fx0 = 26; fz0 = 26; fspan = 92; }
     else if (m == 9 || m == 14) { fx0 = fz0 = 20; fspan = 104; }
     else { fx0 = fz0 = 24; fspan = 96; }
 }
@@ -394,10 +396,15 @@ static void probeCell(int i, Rng *r) {                         /* the light a ch
     out_[BK_PROBES][i * 4 + 3] = 255;
 }
 
+static int chunkTag(const Quad *q) {                         /* the station: insides and small things are kept apart, so the game can leave them out */
+    if (mapId != 19) return 0;
+    float x = 0, y = 0, z = 0, big_ = 0; for (int k = 0; k < 4; k++) { x += q->v[k].x / 4; y += q->v[k].y / 4; z += q->v[k].z / 4; for (int j = 0; j < 3; j++) big_ = fmaxf(big_, fabsf((&q->v[k].x)[j] - (&q->v[(k + 1) & 3].x)[j])); }
+    int in = roomAt(x, y, z, 0.55f); return in ? in * 16 : q->layer == 1 && big_ < 0.6f && x > 24 && x < 120 && z > 24 && z < 120 ? 256 : 0;
+}
 static int chunkKey(const Quad *q) {
-    float x = 0, z = 0; for (int k = 0; k < 4; k++) { x += q->v[k].x / 4; z += q->v[k].z / 4; }
-    int i, j; if (x > -24 && z > -24 && x < 168 && z < 168) { i = (int)((x + 24) / 24); j = (int)((z + 24) / 24); return q->layer * 1000 + j * 8 + i; }
-    i = (int)((x + 200) / 90); j = (int)((z + 200) / 90); i = i < 0 ? 0 : (i > 9 ? 9 : i); j = j < 0 ? 0 : (j > 9 ? 9 : j); return q->layer * 1000 + 100 + j * 10 + i;
+    float x = 0, z = 0; for (int k = 0; k < 4; k++) { x += q->v[k].x / 4; z += q->v[k].z / 4; } int tag = chunkTag(q); if (tag) return q->layer * 1000000 + tag * 1000 + (tag < 256 ? 0 : (int)(z / 24) * 8 + (int)(x / 24));
+    int i, j; if (x > -24 && z > -24 && x < 168 && z < 168) { i = (int)((x + 24) / 24); j = (int)((z + 24) / 24); return q->layer * 1000000 + j * 8 + i; }
+    i = (int)((x + 200) / 90); j = (int)((z + 200) / 90); i = i < 0 ? 0 : (i > 9 ? 9 : i); j = j < 0 ? 0 : (j > 9 ? 9 : j); return q->layer * 1000000 + 100 + j * 10 + i;
 }
 static int byChunk(const void *a, const void *b) { int d = chunkKey(a) - chunkKey(b); return d ? d : (((const Quad *)a)->t0 > ((const Quad *)b)->t0 ? 1 : -1); }
 static int *big; static int byH(const void *a, const void *b) { const Quad *p = &quad_[*(int *)a], *q = &quad_[*(int *)b]; return q->h != p->h ? q->h - p->h : (q->w != p->w ? q->w - p->w : *(int *)a - *(int *)b); }
@@ -407,8 +414,8 @@ static int place(int n) {                                     /* shelf packing i
     return 1;
 }
 /* colour grading: how much of the cartoon colour each map keeps, and the cast it takes on */
-static const struct { float sat; V3 cast; } grade_[19] = {{0.60f,{1.03f,1.0f,0.95f}},{0.72f,{1,1,1}},{0.62f,{1.04f,1.0f,0.94f}},{0.78f,{1,1,0.98f}},{0.70f,{0.96f,1,1.05f}},{0.80f,{1.02f,1.0f,0.97f}},{1,{1,1,1}},{0.70f,{1,0.99f,0.98f}},{0.80f,{1,1,1}},{0.66f,{1,1,0.97f}},
-    {0.78f,{1,1,1}},{0.58f,{1,1,0.98f}},{0.72f,{1.03f,1,0.95f}},{0.62f,{1.04f,1,0.95f}},{0.66f,{0.98f,1,1.03f}},{0.58f,{1.02f,1,0.97f}},{0.55f,{0.96f,1.02f,0.98f}},{0.56f,{0.98f,1,1.01f}},{0.85f,{1,1,1}}};
+static const struct { float sat; V3 cast; } grade_[20] = {{0.60f,{1.03f,1.0f,0.95f}},{0.72f,{1,1,1}},{0.62f,{1.04f,1.0f,0.94f}},{0.78f,{1,1,0.98f}},{0.70f,{0.96f,1,1.05f}},{0.80f,{1.02f,1.0f,0.97f}},{1,{1,1,1}},{0.70f,{1,0.99f,0.98f}},{0.80f,{1,1,1}},{0.66f,{1,1,0.97f}},
+    {0.78f,{1,1,1}},{0.58f,{1,1,0.98f}},{0.72f,{1.03f,1,0.95f}},{0.62f,{1.04f,1,0.95f}},{0.66f,{0.98f,1,1.03f}},{0.58f,{1.02f,1,0.97f}},{0.55f,{0.96f,1.02f,0.98f}},{0.56f,{0.98f,1,1.01f}},{0.85f,{1,1,1}},{0.74f,{0.97f,1,1.04f}}};
 static V3 graded(int m, V3 c) {
     int toy = m == 1 || m == 7 || m == 8 || m == 10 || m == 3 || m == 6;
     if (!toy && m != 18 && c.y > c.x * 1.12f && c.y > c.z * 1.12f) { float g = c.y * 0.78f; c = add3(mul3(c, 0.35f), mul3(v3(g * 0.80f, g * 0.86f, g * 0.50f), 0.65f)); }      /* real grass and leaves are olive, not mint */
@@ -487,7 +494,7 @@ static void bake(int m, const char *dir) {
     static BChunk ch[700]; int chN = 0, last = -1, bn = 0, bcap = quadN * 8 + 400000; BVert *bv = malloc(bcap * sizeof(BVert)); int used[17] = {0};
     for (int i = 0; i < quadN; i++) {
         Quad *q = &quad_[i]; int key = chunkKey(q);
-        if (key != last) { BChunk c = {{1e9f,1e9f,1e9f}, {-1e9f,-1e9f,-1e9f}, bn, 0, q->layer}; ch[chN++] = c; last = key; }
+        if (key != last) { BChunk c = {{1e9f,1e9f,1e9f}, {-1e9f,-1e9f,-1e9f}, bn, 0, q->layer | chunkTag(q)}; ch[chN++] = c; last = key; }
         BChunk *c = &ch[chN - 1]; int mat = pickMat(m, q, q->paint), np = cutQuad(q, mat); if (np < 0) { mat = M_PLAIN; np = cutQuad(q, mat); } used[mat + 1] += np;
         if (bn + np * 4 > bcap) { fprintf(stderr, "too many pieces\n"); exit(1); }
         c->count += np * 4;
@@ -547,6 +554,6 @@ int main(int c, char **v) {
     float q = c > 3 ? atof(v[3]) : 1; hemi = (int)(96 * q); if (hemi < 8) hemi = 8;
     int one = c > 2 && strcmp(v[2], "all") ? atoi(v[2]) : -1;
     if (one < 0 || one == 99) { people(v[1]); sounds(v[1]); voices(v[1]); }
-    for (int m = 0; m < 19; m++) if (one < 0 || one == m) bake(m, v[1]);
+    for (int m = 0; m < 20; m++) if (one < 0 || one == m) bake(m, v[1]);
     return 0;
 }

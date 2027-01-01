@@ -1,4 +1,5 @@
 /* ====================== The trampoline park: hall 64 x 64 m and 17 m high ====================== */
+#define tube tubeFit
 enum { T_MAT = 1, T_FOAM = 2, T_UPMAT = 4, T_SLIDE = 8 };     /* what the floor of a cell does; UPMAT and SLIDE belong to the upper layer */
 #define PARKH 17
 #define GAL 5.0f                                              /* the gallery that runs round three walls */
@@ -186,3 +187,4 @@ static void trampolinePark(void) {
     startAt(72, 46);
 }
 #undef LQ
+#undef tube

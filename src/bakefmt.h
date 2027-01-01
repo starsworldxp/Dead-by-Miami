@@ -13,6 +13,6 @@
 #define BK_MATMIPS 5
 enum { BK_MESH, BK_FLOOR, BK_WALL, BK_SKY, BK_PROBES, BK_BLOCKS };
 typedef struct { float x, y, z; unsigned c; short u, v, mu, mv; } BVert;     /* u, v: its light; mu, mv: its material */
-typedef struct { float lo[3], hi[3]; int first, count, layer; } BChunk;      /* layer 0 floor, 1 above it, 2 below it */
+typedef struct { float lo[3], hi[3]; int first, count, layer; } BChunk;      /* layer & 15: 0 floor, 1 above it, 2 below it; layer >> 4 & 15: the building it is inside of; layer & 256: small things, hidden far away */
 typedef struct { unsigned magic; int verts, chunks, raw[BK_BLOCKS], packed[BK_BLOCKS]; } BHead;
 #endif
