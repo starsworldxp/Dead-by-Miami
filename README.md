@@ -95,6 +95,8 @@ Kills close together, headshots and knifings fill the heat bar. When it is full,
 ## Postcards
 Every game ends with a postcard from wherever they got you. Reach rounds 5, 10 and 15 to stamp a map bronze, silver and gold.
 
+<img src="./art/readme/postcard.jpg" alt="Game over postcard from Miami" width="400"/>
+
 ## Options
 Gun finish, real or blocky people, round or square minimap, field of view, tilt aiming, and a steady 30 frames.
 
