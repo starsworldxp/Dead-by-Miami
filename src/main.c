@@ -4605,9 +4605,9 @@ static void skinBox(float x, float y, float z, float hx, float hy, float hz, uns
 }
 
 /* ---------- Map picker with a picture for every map ---------- */
-#define MAPS 19
-static const int ids[MAPS] = {0,5,17,14,15,4,18,16,2,11,12,13,9,1,3,7,8,10,6};      /* the picker's order; tools/art/cards.py has the same */
-static const char *mapName[MAPS] = {"MIAMI","YACHT","SPLASH STREET","FROSTLINE","SKYLINE","ICE RINK","NEON ALLEY","ZOMBIE","EMBERTON","TERMINUS",
+#define MAPS 20
+static const int ids[MAPS] = {0,5,17,14,19,15,4,18,16,2,11,12,13,9,1,3,7,8,10,6};      /* the picker's order; tools/art/cards.py has the same */
+static const char *mapName[MAPS] = {"MIAMI","YACHT","SPLASH STREET","FROSTLINE","LAST SIGNAL","SKYLINE","ICE RINK","NEON ALLEY","ZOMBIE","EMBERTON","TERMINUS",
     "DUSTWATER","DERRICK","FESTIVAL","TRAMPOLINE","CATS","ROLLER","TOYS","CANDY","PINBALL"};
 static void tri2(float ax, float ay, float bx, float by, float cx, float cy, unsigned c) { add(ax, ay, 0, c); add(bx, by, 0, c); add(cx, cy, 0, c); }
 static void dot(float x, float y, float r, unsigned c) {
@@ -4686,7 +4686,7 @@ int main(void) {
 
     float px = 52, pz = 52, py = 0, vy = 0, yaw = 0, pitch = 0, health, hurt, cool, reload;
     float recoil = 0, marker = 0, bob = 0;
-    int score, frame = 0, dead = 0, restart = 1;
+    int score, frame = 0, dead = 0, restart = 1, restarted = 0;
     unsigned prev = 0;
     float fps = 60;
     SceUInt64 last = sceKernelGetProcessTimeWide();
@@ -4698,7 +4698,7 @@ int main(void) {
             int step = h & SCE_CTRL_RIGHT ? 1 : (h & SCE_CTRL_LEFT ? MAPS - 1 : (h & (SCE_CTRL_DOWN | SCE_CTRL_UP) ? rowStep(pick) : 0));
             int go = 0; vitaTouch(clockT);
             if (report) { if (h & (SCE_CTRL_CROSS | SCE_CTRL_CIRCLE | SCE_CTRL_START) || tapped) report = 0; step = 0; h = 0; tapped = 0; }
-            if (tapped) { int t = cardAt(tapX, tapY); if (t == pick || (tapY > 488 && tapX > 600)) go = 1; else if (t >= 0) { pick = t; play(S_CLICK); } }      /* tap a card to choose it, again to play */
+            if (tapped) { int t = cardAt(tapX, tapY); if (t == pick || (tapY < PICB && tapY >= 0)) go = 1; else if (t >= 0) { pick = t; play(S_CLICK); } }      /* tap a card to choose it; again, or the picture, to play */
             if (step) { pick = (pick + step) % MAPS; play(S_CLICK); }
             if (h & (SCE_CTRL_CROSS | SCE_CTRL_START)) go = 1;
             music = engVol = 0; fsong = -1; ambVol = 0.35f;
@@ -4708,7 +4708,7 @@ int main(void) {
 #endif
             if (!go) continue;
             if (ids[pick] != loadedMap) load(ids[pick], vbo);
-            menu = 0; restart = 1; last = sceKernelGetProcessTimeWide(); if (!speedT) repReset();
+            menu = 0; restart = restarted = 1; last = sceKernelGetProcessTimeWide(); if (!speedT) repReset();
         }
         if (restart) {
             memset(zed, 0, sizeof(zed));
@@ -4743,6 +4743,7 @@ int main(void) {
         SceCtrlData pad;
         sceCtrlPeekBufferPositive(0, &pad, 1);
         unsigned hit = pad.buttons & ~prev;
+        static int jumpLock; if (menu || paused || dead || restarted) { jumpLock = 1; restarted = 0; }      /* the X that starts or resumes the game is not a jump */
         vitaTouch(clockT); if (!paused && !dead && !menu && !speedT) hit |= tapButtons();
         if (paused || dead) music = 0;
         if (menu || paused || dead) ambVol = menu ? 0.35f : 0.2f;
@@ -4851,7 +4852,8 @@ int main(void) {
                 }
             }
             probe = py;
-            if (ride <= 0 && !fly && !riding && !chair && (hit & SCE_CTRL_CROSS) && py <= under(px, pz) + 0.01f) vy = map == 2 ? 5.0f : 4.5f;
+            if (!(pad.buttons & SCE_CTRL_CROSS)) jumpLock = 0;         /* hold X to keep jumping */
+            if (ride <= 0 && !fly && !riding && !chair && (pad.buttons & SCE_CTRL_CROSS) && !jumpLock && py <= under(px, pz) + 0.01f) vy = map == 2 ? 5.0f : 4.5f;
             if (map == 14 && vy <= 0 && py > under(px, pz) && py - under(px, pz) < 0.45f) { py = under(px, pz); vy = 0; }
             vy -= (map == 2 ? 3.2f : 13) * dt; py += vy * dt;
             if (py <= under(px, pz)) {

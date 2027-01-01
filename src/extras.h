@@ -59,28 +59,29 @@ static float crowd(float px, float py, float pz, float yaw, int alive) {
 }
 
 /* ---------- the map picker ---------- */
-#define PICW 1024
-#define PICH 512
-static int menuOn, picNow = -1, picSlot; static float dwell; static GLuint picTex[2];
-static int picLoad(int i) {
-    static unsigned char pic[PICW * PICH / 2]; char path[64]; snprintf(path, sizeof(path), BK_DIR "/p%02d.bin", i);
-    Disk f = dopen(path); if (!DOK(f)) return 0;
-    int ok = dread(f, pic, sizeof(pic)); dclose(f); if (!ok) return 0;
+static int menuOn, picNow = -1, picSlot, picShown = -1; static float dwell, picFade = 1; static GLuint picTex[2];
+static void picSend(void) {                                  /* the picture that was read, to the graphics chip */
     picSlot ^= 1; glBindTexture(GL_TEXTURE_2D, picTex[picSlot]);
     glCompressedTexImage2D(GL_TEXTURE_2D, 0, GL_COMPRESSED_RGB_S3TC_DXT1_EXT, PICW, PICH, 0, sizeof(pic), pic); sceGxmTransferFinish(); texSetup(GL_CLAMP_TO_EDGE, GL_LINEAR);
-    glBindTexture(GL_TEXTURE_2D, 0); return 1;
+    glBindTexture(GL_TEXTURE_2D, 0);
+}
+static int picLoad(int i) {                                  /* straight away, with no thread about */
+    picStop();
+    if (!picRead(i)) return 0;
+    picHave = -1; picSend(); picShown = i; return 1;
 }
 static GLuint cardTex;
 static void menuInit(void) {                                 /* one sheet holds every card, name and prompt, so browsing never touches the memory card */
     glGenTextures(2, picTex); glGenTextures(1, &cardTex); Disk f = dopen(BK_DIR "/cards.bin"); if (!DOK(f)) return;
     unsigned char *p = (unsigned char *)sbuf; if (dread(f, p, 1024 * 1024 / 2)) {
-        glBindTexture(GL_TEXTURE_2D, cardTex); glCompressedTexImage2D(GL_TEXTURE_2D, 0, GL_COMPRESSED_RGB_S3TC_DXT1_EXT, 1024, 1024, 0, 1024 * 1024 / 2, p); sceGxmTransferFinish(); texSetup(GL_CLAMP_TO_EDGE, GL_LINEAR); glBindTexture(GL_TEXTURE_2D, 0); menuOn = 1; preStart(); }
+        glBindTexture(GL_TEXTURE_2D, cardTex); glCompressedTexImage2D(GL_TEXTURE_2D, 0, GL_COMPRESSED_RGB_S3TC_DXT1_EXT, 1024, 1024, 0, 1024 * 1024 / 2, p); sceGxmTransferFinish(); texSetup(GL_CLAMP_TO_EDGE, GL_LINEAR); glBindTexture(GL_TEXTURE_2D, 0); menuOn = 1; picLoad(0); preStart(); }
     dclose(f);
 }
 static void picQuad(int slot, unsigned alpha, float t, float x0, float y0, float x1, float y1) {
-    float z = 0.06f + 0.05f * sinf(t * 0.21f), u = z * (0.5f + 0.5f * sinf(t * 0.13f)), v = z * (0.5f + 0.5f * cosf(t * 0.17f)), w = 1 - z;             /* a slow drift keeps it alive */
+    float z = 0.06f + 0.05f * sinf(t * 0.21f), w = 1 - z, tall_ = fminf(w, w * 2 * (y1 - y0) / (x1 - x0));             /* never stretched: a wide frame shows less of the top and bottom */
+    float u = z * (0.5f + 0.5f * sinf(t * 0.13f)), v = (1 - tall_) * (0.48f + 0.10f * cosf(t * 0.17f));                  /* a slow drift keeps it alive */
     static Vert q[4]; static float uv[8]; float X[4] = {x0, x1, x1, x0}, Y[4] = {y0, y0, y1, y1};
-    for (int i = 0; i < 4; i++) { Vert k = {X[i], Y[i], 0, 0xFFFFFF | alpha << 24}; q[i] = k; uv[i * 2] = u + (i == 1 || i == 2 ? w : 0); uv[i * 2 + 1] = v + (i > 1 ? w : 0); }
+    for (int i = 0; i < 4; i++) { Vert k = {X[i], Y[i], 0, 0xFFFFFF | alpha << 24}; q[i] = k; uv[i * 2] = u + (i == 1 || i == 2 ? w : 0); uv[i * 2 + 1] = v + (i > 1 ? tall_ : 0); }
     glBindTexture(GL_TEXTURE_2D, picTex[slot]); glVertexPointer(3, GL_FLOAT, sizeof(Vert), q); glColorPointer(4, GL_UNSIGNED_BYTE, sizeof(Vert), &q[0].c); glTexCoordPointer(2, GL_FLOAT, 0, uv); glDrawArrays(GL_QUADS, 0, 4);
 }
 /* a postmark: a ring, its round, and wavy lines. Bronze, silver, gold */
@@ -118,46 +119,59 @@ static void postcard(float dt, int m, int w, int kills, int score) {
     if (cardT > 2) { text(228, 512, 4, "START  AGAIN", white); text(560, 512, 4, "CIRCLE  MAPS", white); }
     draw(dbuf, 0, nv);
 }
-/* ---- the picker: 19 cards in two rows. Places on the sheet match tools/art/cards.py ---- */
+/* ---- the picker: the chosen map's picture on top, 20 cards in two rows under it. Places on the sheet match tools/art/cards.py ---- */
 #define CARDW 94
-#define CARDH 210
-static float cardX(int i) { return (i < 10 ? 1 : 49) + i % 10 * 96; }
-static float cardY(int i) { return i < 10 ? 54 : 270; }
-static int cardAt(int x, int y) { for (int i = 0; i < MAPS; i++) if (x >= cardX(i) - 1 && x < cardX(i) + CARDW + 1 && y >= cardY(i) && y < cardY(i) + CARDH) return i; return -1; }
-static Vert cq[400]; static float cuv[800]; static int cqN;
+#define PICB 300                                             /* where the picture ends */
+static float cardX(int i) { return 1 + i % 10 * 96; }
+static float cardY(int i) { return i < 10 ? 350 : 447; }
+static int cardAt(int x, int y) { for (int i = 0; i < MAPS; i++) if (x >= cardX(i) - 1 && x < cardX(i) + CARDW + 1 && y >= cardY(i) - 1 && y < cardY(i) + CARDW + 2) return i; return -1; }
+static Vert cq[480]; static float cuv[960]; static int cqN;
 static void sheet(float u, float v, float w, float h, float x, float y, float k, unsigned c) {       /* a piece of the sheet, k times its size */
-    if (cqN > 396) return;
+    if (cqN > 476) return;
     float X[4] = {x, x + w * k, x + w * k, x}, Y[4] = {y, y, y + h * k, y + h * k}, U[4] = {u, u + w, u + w, u}, V[4] = {v, v, v + h, v + h};
     for (int i = 0; i < 4; i++) { Vert q = {X[i], Y[i], 0, c}; cuv[cqN * 2] = U[i] / 1024; cuv[cqN * 2 + 1] = V[i] / 1024; cq[cqN++] = q; }
 }
 static void slab_(float x, float y, float w, float h, unsigned c) { int n = cqN; sheet(1019, 1019, 2, 2, x, y, 1, c); if (cqN > n) { cq[n + 1].x = cq[n + 2].x = x + w; cq[n + 2].y = cq[n + 3].y = y + h; } }      /* plain colour */
+static void sheetDraw(void) {
+    glBindTexture(GL_TEXTURE_2D, cardTex); glVertexPointer(3, GL_FLOAT, sizeof(Vert), cq); glColorPointer(4, GL_UNSIGNED_BYTE, sizeof(Vert), &cq[0].c); glTexCoordPointer(2, GL_FLOAT, 0, cuv); glDrawArrays(GL_QUADS, 0, cqN);
+}
 static void menuDraw(int pick, float dt, int loading) {
     static float grow; if (pick != picNow) { picNow = pick; dwell = 0; grow = 0; preWant = -1; }
-    dwell += dt; grow = fminf(1, grow + dt * 7); if (dwell > 0.25f || loading) preWant = ids[pick] == loadedMap ? -1 : ids[pick];       /* read it ready while you look */
+    dwell += dt; grow = fminf(1, grow + dt * 7); if (dwell > 0.3f || loading) preWant = ids[pick] == loadedMap ? -1 : ids[pick];       /* read it ready while you look */
+    if (picShown != pick && !loading) {                      /* the picture comes in the background, then fades in over the last one */
+        if (!preOk) { if (picLoad(pick)) picFade = 0; picShown = pick; }
+        else if (picHave == pick) { picSend(); picShown = pick; picFade = 0; picWant = -1; picHave = -1; }
+        else picWant = pick;
+    }
+    picFade = fminf(1, picFade + dt * 5);
     glDisable(GL_FOG); glDisable(GL_DEPTH_TEST); glDepthMask(GL_TRUE); glClearColor(17 / 255.0f, 22 / 255.0f, 27 / 255.0f, 1); glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     glMatrixMode(GL_TEXTURE); glLoadIdentity(); glMatrixMode(GL_PROJECTION); glLoadIdentity(); glOrtho(0, 960, 544, 0, -1, 1); glMatrixMode(GL_MODELVIEW); glLoadIdentity();
     glEnable(GL_BLEND); glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-    const unsigned white = 0xFFFFFFFFu, dim = RGB(176,180,184), orange = RGB(240,142,62), line = RGBA(150,170,180,26); int m = ids[pick], best = sav.best[m]; cqN = 0;
-    sheet(560, 800, 400, 200, 0, 0, 2.72f, white);                                          /* the ground colour, a faint grid over it */
-    for (int k = 1; k < 10; k++) slab_(k * 96, 0, 1, 544, line); for (int k = 1; k < 6; k++) slab_(0, k * 96 - 14, 960, 1, line);
-    sheet(0, 650, 256, 50, 12, 2, 0.94f, white); sheet(296, 656, 200, 44, 752, 8, 1, white); slab_(264, 28, 474, 2, RGBA(240,142,62,110));
-    for (int i = 0; i < MAPS; i++) if (i != pick) sheet(i % 10 * 96 + 1, i / 10 * 212 + 1, CARDW, CARDH, cardX(i), cardY(i), 1, dim);
-    float k = 1 + 0.07f * grow, x = fminf(960 - CARDW * k - 5, fmaxf(5, cardX(pick) - CARDW * (k - 1) / 2)), y = cardY(pick) - CARDH * (k - 1) / 2, w = CARDW * k, h = CARDH * k;
-    for (int g = 0; g < 4; g++) { float q = 5 + g * 2.2f; slab_(x - q, y - q, w + q * 2, h + q * 2, RGBA(240,120,40, 34)); }
-    slab_(x - 3, y - 3, w + 6, h + 6, orange); sheet(pick % 10 * 96 + 1, pick / 10 * 212 + 1, CARDW, CARDH, x, y, k, white);
-    slab_(0, 490, 960, 54, RGB(17,22,27)); slab_(0, 490, 960, 2, orange);
-    sheet(pick % 4 * 256, 428 + pick / 4 * 44, 250, 44, 14, 496, 1, white);
-    if (best > 0) { sheet(600, 708, 112, 34, 286, 500, 1, white); int d[3], n = 0; for (int v = best; v && n < 3; v /= 10) d[n++] = v % 10; for (int i = 0; i < n; i++) sheet(d[n - 1 - i] * 28, 752, 28, 40, 400 + i * 20, 496, 0.95f, white); }
-    else if (m != 6 && m != 9) sheet(740, 708, 150, 34, 286, 500, 1, white);
-    if (loading) sheet(400, 704, 130, 44, 800, 496, 1, white); else sheet(0, 704, 340, 44, 610, 496, 1, grow < 1 || sinf(clockT * 3) > -0.6f ? white : RGB(190,190,186));
-    glEnableClientState(GL_VERTEX_ARRAY); glEnableClientState(GL_COLOR_ARRAY); glEnableClientState(GL_TEXTURE_COORD_ARRAY); glEnable(GL_TEXTURE_2D); glBindTexture(GL_TEXTURE_2D, cardTex);
-    glVertexPointer(3, GL_FLOAT, sizeof(Vert), cq); glColorPointer(4, GL_UNSIGNED_BYTE, sizeof(Vert), &cq[0].c); glTexCoordPointer(2, GL_FLOAT, 0, cuv); glDrawArrays(GL_QUADS, 0, cqN);      /* the whole screen in one go */
+    glEnableClientState(GL_VERTEX_ARRAY); glEnableClientState(GL_COLOR_ARRAY); glEnableClientState(GL_TEXTURE_COORD_ARRAY); glEnable(GL_TEXTURE_2D);
+    static int seen1; seen1 += picShown == pick && picFade == 0;
+    if (picFade < 1 && seen1 > 1) picQuad(picSlot ^ 1, 255, clockT, 0, 0, 960, PICB);
+    if (picShown >= 0) picQuad(picSlot, (unsigned)(255 * picFade), clockT, 0, 0, 960, PICB);
+    const unsigned white = 0xFFFFFFFFu, dim = RGB(170,174,180), orange = RGB(240,142,62), gold = RGB(255,214,70); int m = ids[pick], best = sav.best[m]; cqN = 0;
+    for (int k = 0; k < 12; k++) { slab_(0, k * 4, 960, 4, RGBA(10,14,18, 150 - k * 12)); slab_(0, PICB - 4 - k * 3, 960, 3, RGBA(17,22,27, 120 - k * 10)); }      /* darker where words go */
+    slab_(0, PICB, 960, 544 - PICB, RGB(17,22,27)); slab_(0, PICB, 960, 2, orange); slab_(0, PICB + 2, 960, 44, RGB(24,31,37));
+    for (int i = 0; i < MAPS; i++) if (i != pick) sheet(i % 10 * 96 + 1, i / 10 * 96 + 1, CARDW, CARDW, cardX(i), cardY(i), 1, dim);
+    float k = 1 + 0.10f * grow, x = fminf(960 - CARDW * k - 4, fmaxf(4, cardX(pick) - CARDW * (k - 1) / 2)), y = fminf(540 - CARDW * k, cardY(pick) - CARDW * (k - 1) / 2), w = CARDW * k;
+    for (int g = 0; g < 4; g++) { float q = 4 + g * 2.0f; slab_(x - q, y - q, w + q * 2, w + q * 2, RGBA(240,120,40, 34)); }
+    slab_(x - 3, y - 3, w + 6, w + 6, white); sheet(pick % 10 * 96 + 1, pick / 10 * 96 + 1, CARDW, CARDW, x, y, k, white);
+    sheetDraw();
+    cqN = 0; glBlendFunc(GL_ONE, GL_ONE);                   /* words: light added to what is there */
+    sheet(0, 650, 256, 50, 14, 2, 0.94f, white); sheet(296, 656, 200, 44, 262, 5, 1, white);
+    if (loading) sheet(400, 704, 130, 44, 816, 6, 1, white); else sheet(0, 704, 340, 44, 612, 6, 1, grow < 1 || sinf(clockT * 3) > -0.6f ? white : RGB(190,190,186));
+    sheet(pick % 3 * 340 + 4, 202 + pick / 3 * 62, 330, 58, 480 - 168 * 0.8f, PICB + 1, 0.8f, gold);
+    if (best > 0) { sheet(600, 708, 112, 34, 14, PICB + 7, 1, white); int d[3], n = 0; for (int v = best; v && n < 3; v /= 10) d[n++] = v % 10; for (int i = 0; i < n; i++) sheet(d[n - 1 - i] * 28, 752, 28, 40, 130 + i * 20, PICB + 3, 0.95f, white); }
+    else if (m != 6 && m != 9) sheet(740, 708, 150, 34, 14, PICB + 7, 1, white);
+    sheetDraw(); glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
     glDisableClientState(GL_TEXTURE_COORD_ARRAY); glDisable(GL_TEXTURE_2D); glBindTexture(GL_TEXTURE_2D, 0);
     buf = dbuf; cap = 220000; nv = 0;
-    if (m != 6 && m != 9) for (int q = 0; q < 3; q++) stamp(474 + q * 42, 518, 17, q, stamps(m) > q);
+    if (m != 6 && m != 9) for (int q = 0; q < 3; q++) stamp(846 + q * 44, PICB + 24, 18, q, stamps(m) > q);
     if (report) { nv = 0; repDraw(); }
     draw(dbuf, 0, nv); glDisableClientState(GL_VERTEX_ARRAY); glDisableClientState(GL_COLOR_ARRAY); vglSwapBuffers(GL_FALSE);
-    if (loading) { glFinish(); preStop(); }
+    if (loading) { glFinish(); picStop(); preStop(); }
 }
 
 /* ---------- report: real numbers from this Vita, as a code to scan ---------- */
