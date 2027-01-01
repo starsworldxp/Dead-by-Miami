@@ -343,6 +343,7 @@ static void quad(const float *a, const float *b, const float *c, const float *d,
     for (int i = 0; i < 6; i++) local(v[i][0], v[i][1], v[i][2], col);
 }
 /* Box with fake sunset lighting per face */
+static int mapId;
 static void box(float x, float y, float z, float hx, float hy, float hz, unsigned c) {
     static const int F[6][4] = {{0,4,6,2},{1,3,7,5},{2,6,7,3},{0,2,3,1},{4,5,7,6},{0,1,5,4}};
     static const float S[6][3] = {{1.34f,1.08f,0.84f},{0.44f,0.52f,0.84f},{1.22f,1.10f,0.96f},
@@ -358,7 +359,7 @@ static void box(float x, float y, float z, float hx, float hy, float hz, unsigne
         p[i][1] = y + ((i & 2) ? hy : -hy);
         p[i][2] = z + ((i & 4) ? hz : -hz);
     }
-    const float bv = buf == sbuf && hx >= 0.2f && hy >= 0.2f && hz >= 0.2f ? 0.05f : 0;
+    const float bv = !(plain && mapId == 0) && buf == sbuf && hx >= 0.2f && hy >= 0.2f && hz >= 0.2f ? 0.05f : 0;
     for (int f = 0; f < (y - hy > 2.2f ? 6 : 5); f++)
         for (int k = 0; k < 6; k++) {
             static const int o[6] = {0,1,2,0,2,3};
@@ -411,10 +412,16 @@ static void ground(Vert *dst, int *n, float x, float z, unsigned c) {
     dst[(*n)++] = v;
 }
 
+#ifdef BAKE
+static void palmD(float x, float z, float lean);
+#endif
 static void palm(float x, float z) {
     int start = nv;
     float lean = (rand() % 100 - 50) * 0.004f;
     model(x, z, rand() % 628 * 0.01f);
+#ifdef BAKE
+    palmD(x, z, lean); return;
+#endif
     for (int i = 0; i < 5; i++)
         box(lean * i * i * 0.5f, 0.6f + i * 1.15f, 0, 0.17f - i * 0.015f, 0.6f, 0.17f - i * 0.015f,
             RGB(110 + (i & 1) * 25, 70, 55));
@@ -561,7 +568,6 @@ static void tube(float ax, float ay, float az, float ar, float bx, float by, flo
 static void sign3d(float x, float y, float z, int face, float s, const char *t, unsigned c);
 static struct { float x, z, yaw, v; unsigned paint; } cars[16];
 static int carN;
-static int mapId;
 static float floorAt(float x, float z);
 static void deco(float x0, float z0, float x1, float z1, float y0, float y1, unsigned c);
 static void disc(float x, float y, float z, float r, unsigned c);
@@ -923,22 +929,31 @@ static void hotel(int bx, int bz) {
     }
     addChest(x + 13, 0, z + 3); addChest(x + 7, 6.3f, z + 3);
 }
+#ifdef BAKE
+enum { bakeOnly = 1 };                        /* the baker draws some scenery its own way */
+#else
+enum { bakeOnly = 0 };
+#endif
 static void city(void) {
     srand(7);                                   /* same city every run */
     model(0, 0, 0);
     for (int i = 0; i < 48; i++)                                    /* mottled asphalt */
         for (int j = 0; j < 48; j++) {
             int v = rand() % 9;
-            flat(i * 3, j * 3, i * 3 + 3, j * 3 + 3, 0, RGB(52 + v, 43 + v, 70 + v));
+            flat(i * 3, j * 3, i * 3 + 3, j * 3 + 3, 0, RGB(58 + v, 55 + v, 60 + v));
         }
     flat(-14, -100, 0, 250, -0.02f, RGB(215,165,125));              /* beach */
     flat(-250, -100, -14, 250, -0.05f, RGB(40,110,145));            /* ocean */
-    for (int i = 0; i < 100; i++)                                   /* streets carry on beyond the border */
+#ifdef BAKE
+    for (int i = 0; i < 300; i += 12) for (int j = -78; j < 222; j += 12) if (i >= 144 || j < -6 || j >= 144) flat(i, j == -6 ? -6 : j, i + 12, j + 12 > 0 && j < 0 && i < 144 ? 0 : j + 12, -0.01f, RGB(60,57,62));
+    flat(0, -6, 144, 0, -0.01f, RGB(60,57,62));
+#endif
+    for (int i = 0; i < (bakeOnly ? 0 : 100); i++)                  /* streets carry on beyond the border */
         for (int j = 0; j < 100; j++) {
             float x = i * 3, z = -78 + j * 3;
             if (x < 144 && z >= 0 && z < 144) continue;
             int v = rand() % 9;
-            flat(x, z, x + 3, z + 3, -0.01f, RGB(52 + v, 43 + v, 70 + v));
+            flat(x, z, x + 3, z + 3, -0.01f, RGB(58 + v, 55 + v, 60 + v));
         }
     for (int k = 0; k < 11; k++)
         for (float t = -72; t < 216; t += 4) {
@@ -951,9 +966,11 @@ static void city(void) {
             if (bx < 6 && bz >= 0 && bz < 6) continue;
             float x = bx * 24 + 8, z = bz * 24 + 8, h = 8 + ((bx * 7 + bz * 5 + 40) % 9) * 2.2f;
             unsigned c = (bx + bz + 8) % 3 == 0 ? RGB(150,90,130) : ((bx + bz + 8) % 3 == 1 ? RGB(90,130,150) : RGB(170,115,110));
-            flat(x, z, x + 16, z + 16, 0.01f, RGB(150,115,135));
+            flat(x, z, x + 16, z + 16, 0.01f, RGB(152,142,136));
             box(x + 8, h / 2, z + 8, 6, h / 2, 6, c);
+#ifndef BAKE                                     /* the baker gives these a window material */
             for (int y = 2; y < h - 1; y += 3) box(x + 8, y, z + 8, 6.04f, 0.6f, 6.04f, (y + bx) % 2 ? RGB(255,215,140) : RGB(60,50,100));
+#endif
         }
     for (int k = 0; k < 6; k++)                                     /* road-closed barriers */
         for (int u = 0; u < 8; u++) {
@@ -975,13 +992,13 @@ static void city(void) {
             float x = cx * 2, z = cz * 2;
             int park = (bx == 2 && bz == 2) || (bx == 4 && bz == 1) || (bx == 1 && bz == 4);
             model(0, 0, 0);
-            flat(x + 8, z + 8, x + 24, z + 24, 0.02f, park ? RGB(45,120,90) : RGB(150,115,135));
+            flat(x + 8, z + 8, x + 24, z + 24, 0.02f, park ? RGB(45,120,90) : RGB(152,142,136));
             for (int k = 0; k < 24; k += 4) {       /* lane markings */
                 flat(x + 3.9f, z + k, x + 4.1f, z + k + 2, 0.03f, RGB(255,200,90));
                 flat(x + k, z + 3.9f, x + k + 2, z + 4.1f, 0.03f, RGB(255,200,90));
             }
             for (int k = 10; k < 23; k += 2)           /* sidewalk seams */
-                flat(x + k, z + 8, x + k + 0.06f, z + 24, 0.035f, RGB(105,80,105));
+                flat(x + k, z + 8, x + k + 0.06f, z + 24, 0.035f, RGB(104,98,96));
             for (int k = 0; k < 6; k++)                /* crosswalk */
                 flat(x + 8.5f + k, z + 0.6f, x + 9 + k, z + 3, 0.032f, RGB(215,200,215));
             lamp(x + 7.7f, z + 16);
@@ -1240,11 +1257,16 @@ static void room(unsigned floor_, unsigned wall, int planks, float amb) {   /* 6
     for (int x = 40; x < 104; x++)
         for (int z = 40; z < 104; z++) {
             float k = planks ? 0.85f + ((x * 7 + (z + x * 3) / 5 * 13) % 9) * 0.035f : ((x / 4 + z / 4) & 1 ? 0.94f : 1.04f);
-            float px_[4] = {x, x + 0.97f, x + 0.97f, x}, pz_[4] = {z, z, z + 1, z + 1};
+            const float gap = map == 4 ? 1 : 0.97f; float px_[4] = {x, x + gap, x + gap, x}, pz_[4] = {z, z, z + 1, z + 1};
             const int o[6] = {0,1,2,0,2,3};
             for (int v = 0; v < 6; v++) add(px_[o[v]], 0, pz_[o[v]], lit(shade(floor_, k), px_[o[v]], pz_[o[v]], amb));
         }
-    for (int s = 0; s < 4; s++)
+#ifdef BAKE
+    const int open_ = map == 4;                   /* the rink opens out into stands: tools/bake/dress.h */
+#else
+    const int open_ = 0;
+#endif
+    for (int s = 0; s < (open_ ? 0 : 4); s++)
         for (int u = 40; u < 104; u += 2)
             for (int y = 0; y < 10; y += 2) {
                 float e = s & 1 ? 104 : 40, x0 = s < 2 ? u : e, z0 = s < 2 ? e : u, x1 = s < 2 ? u + 2 : e, z1 = s < 2 ? e : u + 2;
@@ -1254,7 +1276,7 @@ static void room(unsigned floor_, unsigned wall, int planks, float amb) {   /* 6
                 add(x0, y, z0, c0); add(x1, y + 2, z1, shade(c1, 0.92f)); add(x0, y + 2, z0, shade(c0, 0.92f));
             }
     solid(39, 39, 105, 40, 10); solid(39, 104, 105, 105, 10); solid(39, 40, 40, 104, 10); solid(104, 40, 105, 104, 10);
-    model(0, 0, 0);
+    model(0, 0, 0); if (open_) return;
     flat(40, 40, 104, 104, 10, shade(wall, 0.3f));
     for (int z = 46; z < 104; z += 10) block3(40, z, 104, z + 0.4f, 9.3f, 10, RGB(45,45,55));
 }
@@ -1378,7 +1400,9 @@ static void iceRink(void) {
     for (int k = 0; k < 4; k++) { float z = 52 + k * 13.3f; model(0, 0, 0); tube(40, 8.6f, z, 0.12f, 104, 8.6f, z, 0.12f, 1, RGB(120,130,160));
         for (int j = 0; j < 8; j++) { box(46 + j * 7.6f, 8.35f, z, 0.45f, 0.18f, 0.3f, RGB(40,44,60)); box(46 + j * 7.6f, 8.14f, z, 0.36f, 0.04f, 0.22f, RGB(255,250,225)); } }
     model(0, 0, 0); tube(72, 8.6f, 72, 0.04f, 72, 7.6f, 72, 0.04f, 1, RGB(160,170,190)); blob(72, 7.1f, 72, 0.7f, 0.7f, RGB(230,236,250));
+#ifndef BAKE
     for (int k = 0; k < 9; k++) { float x = 44 + k * 6.4f; for (int e = 0; e < 2; e++) { float z = e ? 103.8f : 40.2f; deco(x, z - 0.05f, x + 4.6f, z + 0.05f, 3.2f, 5.4f, hue[(k + e) % 5]); deco(x + 0.4f, z - 0.08f, x + 4.2f, z + 0.08f, 4.0f, 4.6f, RGB(245,245,250)); } }
+#endif
     for (int u = 43; u < 101; u += 3) for (int e = 0; e < 2; e++) { float w = e ? 101.4f : 42.6f; deco(u, w - 0.03f, u + 0.08f, w + 0.03f, 1.25f, 2.3f, RGB(190,215,240)); deco(w - 0.03f, u, w + 0.03f, u + 0.08f, 1.25f, 2.3f, RGB(190,215,240)); }
     disc(72, 0.022f, 72, 3.2f, RGBA(255,110,170,255)); disc(72, 0.028f, 72, 2.2f, RGBA(235,246,255,255)); disc(72, 0.034f, 72, 1.0f, RGBA(70,170,235,255));
     addChest(72, 0, 66); addChest(48, 0, 48); addChest(96, 0, 96);
@@ -2284,7 +2308,7 @@ static void terminus(void) {
     barrel(98.5f, 48.5f, RGB(60,120,90)); barrel(99.5f, 49.5f, RGB(170,60,44)); barrel(34.5f, 108.5f, RGB(60,120,90));
     /* mountains */
     model(0, 0, 0);
-    for (int i = 0; i < 22; i++) { float a = i * PI / 11, q = 68 + i * 7 % 17, x = 72 + cosf(a) * q, z = 72 + sinf(a) * q, h = 16 + i * 11 % 18;
+    if (!bakeOnly) for (int i = 0; i < 22; i++) { float a = i * PI / 11, q = 68 + i * 7 % 17, x = 72 + cosf(a) * q, z = 72 + sinf(a) * q, h = 16 + i * 11 % 18;
         if (fabsf(z - 72) < 14) continue;                     /* leave the cutting open for the train */
         tube(x, -1, z, 15, x, h, z, 0.3f, 1, RGB(104,112,132)); tube(x, h * 0.68f, z, 15 * 0.34f, x, h + 0.2f, z, 0.3f, 1, RGB(238,242,250)); }
     paint(-60, 70, 30, 74, -0.01f, RGB(84,74,70), 4); paint(114, 70, 200, 74, -0.01f, RGB(84,74,70), 4);
@@ -2441,14 +2465,18 @@ static void skyline(void) {
     paint(-60, -60, 204, 204, -45, RGB(52,56,78), 12);
     srand(11);
     model(0, 0, 0);
+#ifndef BAKE                                     /* dress.h builds a whole city here */
     for (int i = 0; i < 150; i++) {
         float x = -50 + rand() % 244, z = -50 + rand() % 244, w = 4 + rand() % 6, h = 8 + rand() % 34;
         if (x > 14 && x < 130 && z > 14 && z < 130) continue;
         box(x, -45 + h / 2, z, w, h / 2, w, shade(RGB(110,130,170), 0.6f + i % 5 * 0.12f));
         for (int k = 3; k < h; k += 4) box(x, -45 + k, z, w + 0.06f, 0.5f, w + 0.06f, RGB(230,220,170));
     }
+#endif
     box(72, -23, 72, 42.4f, 22.9f, 42.4f, RGB(96,110,142));             /* our own tower */
+#ifndef BAKE
     for (int y = -40; y < 0; y += 4) box(72, y, 72, 42.5f, 0.6f, 42.5f, RGB(150,196,230));
+#endif
     solid(0, 0, G, G, 9); solid(30, 30, 114, 114, 0);
     paint(30, 30, 114, 114, 0, RGB(150,148,152), 3);
     for (int u = 30; u < 114; u += 2) {                                    /* glass parapet */
@@ -3629,7 +3657,7 @@ static void sofaArc(float cx, float cz, float r, float a0, float a1, float y, un
 /* ====================== Look upgrade: reflections, corner shade, floor detail ====================== */
 static int floorN, aboveN, mirrorOn = 1;     /* SELECT turns the reflections off for more frame rate */
 static float glossFor(int m) {                 /* how mirror-like each map's ground is */
-    static const float g[20] = {0.20f, 0, 0, 0.16f, 0.36f, 0, 0.2f, 0.24f, 0.13f, 0, 0, 0.26f, 0, 0, 0, 0.17f, 0, 0.18f, 0.40f, 0};
+    static const float g[20] = {0.16f, 0, 0, 0.16f, 0.36f, 0, 0.2f, 0.24f, 0.13f, 0, 0, 0.26f, 0, 0, 0, 0.10f, 0, 0.34f, 0.40f, 0};
     return g[m];
 }
 /* sort the static world into floor, things above it, and things below it, keeping their order */
@@ -3866,7 +3894,11 @@ static void splatHouse(int x0, int z0, int front, unsigned wall, unsigned trim, 
         addGlow(fo + front * 0.15f, 2.25f, z, 0.9f, RGBA(255,200,120,110), 0); }
     glowPool(x0 + 6, z0 + 6, 4, RGBA(255,200,130,50));
 }
+static void carWreck(float x, float z, float yaw, unsigned c, int police);
 static void parkedCar(float x, float z, float yaw, unsigned paint) {
+#ifdef BAKE
+    carWreck(x, z, yaw, paint, (paint & 255) < 60); return;
+#endif
     int from = nv;
     model(x, z, yaw);
     box(0, 0.62f, 0, 0.95f, 0.34f, 2.0f, paint); box(0, 1.2f, -0.2f, 0.86f, 0.28f, 1.05f, paint);
@@ -3884,7 +3916,7 @@ static void bunker(float x, float z, float r, float h, unsigned c) {   /* inflat
     cast(buf, from, nv, shad, &shadN, 90000, 0);
 }
 static void splatStreet(void) {
-    static const unsigned P[5] = {RGB(255,40,140), RGB(40,220,255), RGB(255,214,30), RGB(120,230,60), RGB(170,80,255)};
+    static const unsigned P[5] = {RGB(168,74,52), RGB(92,118,128), RGB(178,146,84), RGB(104,116,84), RGB(116,112,120)};
     model(0, 0, 0);
     for (int x = 20; x < 126; x += 2) for (int z = 38; z < 108; z += 2) {          /* lawns, pavements, wet street */
         unsigned c = x >= 66 && x < 78 ? RGB(62,64,76) : (x >= 63 && x < 81 ? RGB(168,164,164) : RGB(84,150,70));
@@ -3894,9 +3926,9 @@ static void splatStreet(void) {
     for (int i = 0; i < G; i++) for (int j = 0; j < G; j++) height[i][j] = i < 40 || i >= 105 || j < 55 || j >= 90 ? 9 : 0;
     /* boundary: tall hedges, with rooftops peeking over */
     for (int k = 0; k < 33; k++) { float x = 40 + k * 2; if (x > 104) break;
-        deco(x, 54.2f, fminf(x + 1.95f, 105), 55, 0, 2.6f + (k & 1) * 0.15f, RGB(46,112,58)); deco(x, 90, fminf(x + 1.95f, 105), 90.8f, 0, 2.6f + (k & 1) * 0.15f, RGB(46,112,58)); }
+        deco(x, 54.2f, fminf(x + 1.95f, 105), 55, 0, 2.6f + (k & 1) * 0.15f, RGB(58,84,50)); deco(x, 90, fminf(x + 1.95f, 105), 90.8f, 0, 2.6f + (k & 1) * 0.15f, RGB(58,84,50)); }
     for (int k = 0; k < 18; k++) { float z = 55 + k * 1.95f;
-        deco(39.2f, z, 40, fminf(z + 1.9f, 90), 0, 2.6f + (k & 1) * 0.15f, RGB(46,112,58)); deco(105, z, 105.8f, fminf(z + 1.9f, 90), 0, 2.6f + (k & 1) * 0.15f, RGB(46,112,58)); }
+        deco(39.2f, z, 40, fminf(z + 1.9f, 90), 0, 2.6f + (k & 1) * 0.15f, RGB(58,84,50)); deco(105, z, 105.8f, fminf(z + 1.9f, 90), 0, 2.6f + (k & 1) * 0.15f, RGB(58,84,50)); }
     for (int k = 0; k < 7; k++) { float x = 30 + k * 14; for (int s = 0; s < 2; s++) { float z = s ? 98 : 47;
         unsigned c = P[(k + s * 2) % 5];
         deco(x, z - 3, x + 9, z + 3, 0, 4.2f, shade(c, 0.55f)); deco(x - 0.4f, z - 3.4f, x + 9.4f, z + 3.4f, 4.2f, 4.7f, RGB(70,66,86)); deco(x + 1.5f, z - 1.6f, x + 7.5f, z + 1.6f, 4.7f, 6.0f, RGB(84,78,100)); } }
@@ -3913,47 +3945,40 @@ static void splatStreet(void) {
     }
     /* the middle: ice cream van, a skip, inflatable bunkers and two small cars */
     { int from = nv; model(70, 73, 0.42f);
-      box(0, 1.35f, 0, 1.2f, 0.95f, 2.6f, RGB(248,236,226)); box(0, 0.85f, 0, 1.22f, 0.22f, 2.62f, RGB(255,110,170)); box(0, 1.1f, 3.1f, 1.15f, 0.7f, 0.55f, RGB(248,236,226));
-      box(0, 1.55f, 3.67f, 0.95f, 0.3f, 0.03f, RGB(120,190,235)); box(1.22f, 1.65f, -0.4f, 0.02f, 0.4f, 1.2f, RGB(60,90,140)); box(1.4f, 2.18f, -0.4f, 0.28f, 0.05f, 1.35f, RGB(255,110,170));
+      box(0, 1.35f, 0, 1.2f, 0.95f, 2.6f, RGB(248,236,226)); box(0, 0.85f, 0, 1.22f, 0.22f, 2.62f, RGB(150,108,114)); box(0, 1.1f, 3.1f, 1.15f, 0.7f, 0.55f, RGB(248,236,226));
+      box(0, 1.55f, 3.67f, 0.95f, 0.3f, 0.03f, RGB(120,190,235)); box(1.22f, 1.65f, -0.4f, 0.02f, 0.4f, 1.2f, RGB(60,90,140)); box(1.4f, 2.18f, -0.4f, 0.28f, 0.05f, 1.35f, RGB(150,108,114));
       for (int k = 0; k < 4; k++) box(k & 1 ? 1.15f : -1.15f, 0.45f, k & 2 ? 2.4f : -1.7f, 0.18f, 0.45f, 0.45f, RGB(24,24,30));
       cast(buf, from, nv, shad, &shadN, 90000, 0);
       tube(0, 2.3f, -1.2f, 0.1f, 0, 3.4f, -1.2f, 0.55f, 1, RGB(214,160,90)); blob(0, 3.75f, -1.2f, 0.58f, 0.5f, RGB(255,170,200)); blob(0, 4.3f, -1.2f, 0.4f, 0.36f, RGB(250,240,220));
       for (float t = -2.6f; t <= 3.2f; t += 0.5f) solid((int)(70 + sinf(0.42f) * t - 0.6f), (int)(73 + cosf(0.42f) * t), (int)(70 + sinf(0.42f) * t + 1.4f), (int)(73 + cosf(0.42f) * t) + 1, 2.4f); }
-    wallH(73, 63, 79, 66, 0, 1.3f, RGB(240,184,34)); deco(73.2f, 63.2f, 78.8f, 65.8f, 1.3f, 1.34f, RGB(50,46,52));
+    wallH(73, 63, 79, 66, 0, 1.3f, RGB(176,138,58)); deco(73.2f, 63.2f, 78.8f, 65.8f, 1.3f, 1.34f, RGB(50,46,52));
     for (int k = 0; k < 4; k++) deco(73.4f + k * 1.4f, 62.95f, 73.7f + k * 1.4f, 63, 0.1f, 1.2f, RGB(70,50,20));
     bunker(75, 82, 1.2f, 2.0f, P[1]); bunker(68, 61, 1.2f, 2.0f, P[3]); bunker(65, 80, 0.9f, 1.3f, P[4]); bunker(79, 72, 0.9f, 1.3f, P[0]); bunker(64, 70, 0.8f, 2.4f, P[2]); bunker(80, 59, 0.8f, 2.4f, P[1]);
-    parkedCar(68, 86, 1.9f, RGB(40,120,215)); solid(66, 85, 70, 87, 1.5f);
-    parkedCar(77, 57.5f, 1.3f, RGB(220,50,60)); solid(75, 57, 79, 59, 1.5f);
+    parkedCar(68, 86, 1.9f, RGB(44,50,62)); solid(66, 85, 70, 87, 1.5f);
+    parkedCar(77, 57.5f, 1.3f, RGB(112,58,50)); solid(75, 57, 79, 59, 1.5f);
     for (int k = 0; k < 4; k++) lampPost(k & 1 ? 80.5f : 63.5f, k < 2 ? 63 : 82, RGB(255,220,150));
-    for (int k = 0; k < 90; k++) {                                                    /* paint everywhere */
-        unsigned c = P[k % 5];
-        if (k < 58) paintSplat(52 + rand() % 420 * 0.1f, 0.031f + (k % 3) * 0.001f, 56 + rand() % 330 * 0.1f, 0, 0.18f + rand() % 40 * 0.012f, c);
-        else if (k < 68) paintSplat(73.5f + rand() % 50 * 0.1f, 0.3f + rand() % 8 * 0.1f, 62.93f, 1, 0.3f, c);
-        else if (k < 79) paintSplat(51 + rand() % 100 * 0.1f, 0.5f + rand() % 20 * 0.1f, 69.05f, 1, 0.34f, c);
-        else paintSplat(84 + rand() % 100 * 0.1f, 0.5f + rand() % 20 * 0.1f, 75.95f, 1, 0.34f, c);
-    }
     bulbs(62, 4.4f, 69, 72, 3.9f, 72); bulbs(72, 3.9f, 72, 83, 4.4f, 76);
     addChest(44, 0, 86); addChest(101, 0, 57); addChest(56, 3.22f, 66); addChest(88, 3.22f, 86); addChest(76, 0, 86);
     startAt(72, 68);
 }
-static const unsigned SKY[19][4] = {{RGB(255,150,110),RGB(187,110,98),RGB(97,57,82),RGB(30,18,70)},
+static const unsigned SKY[19][4] = {{RGB(255,186,128),RGB(236,150,122),RGB(146,120,142),RGB(74,84,122)},
         {RGB(45,40,70),RGB(35,31,56),RGB(21,19,37),RGB(12,10,24)},
-        {RGB(200,80,40),RGB(120,45,40),RGB(60,24,34),RGB(22,10,20)},
+        {RGB(222,178,124),RGB(186,140,100),RGB(126,98,82),RGB(66,58,60)},
         {RGB(255,200,150),RGB(205,179,165),RGB(139,151,185),RGB(90,130,200)},
-        {RGB(14,14,40),RGB(9,9,30),RGB(4,4,17),RGB(0,0,8)},
+        {RGB(20,24,34),RGB(14,18,28),RGB(8,10,18),RGB(4,6,12)},
         {RGB(200,236,255),RGB(140,210,250),RGB(80,165,235),RGB(40,110,210)},
         {RGB(80,30,110),RGB(59,22,86),RGB(31,11,54),RGB(10,4,30)},
         {RGB(110,40,110),RGB(81,30,89),RGB(43,17,61),RGB(15,8,40)},
         {RGB(255,225,190),RGB(217,211,205),RGB(167,193,225),RGB(130,180,240)},
         {RGB(250,130,110),RGB(187,98,104),RGB(103,56,96),RGB(40,25,90)},
         {RGB(255,200,225),RGB(223,197,232),RGB(181,193,242),RGB(150,190,250)},
-        {RGB(214,222,236),RGB(180,196,224),RGB(128,154,204),RGB(84,112,176)},
-        {RGB(255,214,160),RGB(232,190,160),RGB(150,170,200),RGB(80,140,210)},
-        {RGB(245,160,90),RGB(210,120,90),RGB(130,90,110),RGB(60,60,110)},
-        {RGB(218,234,250),RGB(176,210,244),RGB(108,166,234),RGB(52,112,206)},
-        {RGB(255,170,140),RGB(230,140,170),RGB(130,110,190),RGB(50,60,140)},
-        {RGB(110,150,90),RGB(83,115,76),RGB(47,69,58),RGB(20,35,45)},
-        {RGB(206,230,252),RGB(160,204,250),RGB(96,160,238),RGB(50,108,210)},
+        {RGB(196,200,202),RGB(164,170,176),RGB(120,130,140),RGB(82,92,106)},
+        {RGB(236,210,170),RGB(206,190,170),RGB(140,164,188),RGB(84,126,176)},
+        {RGB(246,162,92),RGB(206,116,68),RGB(132,80,62),RGB(70,54,58)},
+        {RGB(206,218,230),RGB(178,196,214),RGB(132,158,188),RGB(86,116,156)},
+        {RGB(238,184,148),RGB(206,158,142),RGB(140,132,150),RGB(84,94,122)},
+        {RGB(96,122,108),RGB(70,92,84),RGB(40,56,56),RGB(18,28,34)},
+        {RGB(150,158,164),RGB(122,132,142),RGB(84,94,106),RGB(52,60,72)},
         {RGB(70,30,90),RGB(49,21,66),RGB(23,11,35),RGB(3,3,12)}};
 #include "bakefmt.h"
 #ifndef BK_DIR
@@ -3965,6 +3990,9 @@ static const unsigned SKY[19][4] = {{RGB(255,150,110),RGB(187,110,98),RGB(97,57,
 #undef quad                       /* the Vita headers rename it */
 #endif
 static int loadN, loadedMap = -1;              /* counts map loads */
+#ifdef BAKE
+static void dressMap(int m);
+#endif
 static void load(int m, GLuint vbo) {
     loadN++; loadedMap = m; unsigned t0 = msNow();
     map = mapId = m; memset(height, 0, sizeof(height)); memset(wallC, 0, sizeof(wallC)); memset(roofH, 0, sizeof(roofH)); memset(upB, 0, sizeof(upB)); memset(hole, 0, sizeof(hole)); memset(pane, 0, sizeof(pane)); roomN = 0; probe = 0;
@@ -3997,11 +4025,11 @@ static void load(int m, GLuint vbo) {
     if (m == 0 || m == 1 || m == 3) { addBike(bikes[m][0], bikes[m][1]); addBike(bikes[m][0] + (m == 4 ? -12 : 2), bikes[m][1]); }
     for (int i = 0; i < carN; i++) if (isBike[i]) { probe = 0; bikeY[i] = height[(int)cars[i].x][(int)cars[i].z]; if (bikeY[i] > 0.6f && map != 14) bikeY[i] = 0; bikeRescue(i); }
     probe = 0;
-    worldN = nv;
 #ifdef BAKE
+    dressMap(m); worldN = nv;                    /* scenery that only ever lives in the baked files */
     return;
 #else
-    floorN = aboveN = 0; cap = 900000;
+    worldN = nv; floorN = aboveN = 0; cap = 900000;
     glFinish(); tm.make = msNow() - t0;
     if (bakedLoad(m, (unsigned char *)sbuf, sizeof(sbuf))) { worldN = nv = shadN = 0; dressFloors(m); }   /* its shadows are in the light already */
     else { cornerShade(); dressFloors(m); splitWorld(); }
@@ -4028,11 +4056,11 @@ static void actorLightOn(int on) {}
 static void sky(float px, float pz) {
     static const float Y[4] = {-10, 12, 55, 160};
     static const unsigned red[4] = {RGB(255,70,50), RGB(170,20,45), RGB(70,5,40), RGB(20,0,20)};
-    const unsigned *C = blood ? red : SKY[map];
+    const unsigned *C = blood ? red : SKY[map]; int bkOnSky = 0;
     model(px, pz, 0); oy = 0;
     int painted = 0;
 #ifndef BAKE
-    painted = bkOn && bkSky && !blood;               /* bakedSky draws it instead */
+    painted = bkOnSky = bkOn && bkSky && !blood;     /* bakedSky draws it instead */
 #endif
     for (int i = 0; i < (painted ? 0 : 16); i++)
         for (int k = 0; k < 3; k++) {
@@ -4054,15 +4082,17 @@ static void sky(float px, float pz) {
     }
     for (int i = 0; i < (map ? 0 : 24); i++) {      /* glow round the sun */
         float a = i * PI / 12, c = a + PI / 12;
+        if (bkOnSky) break;
         local(-192, 26, 0, RGB(255,190,110));
         local(-192, 26 + sinf(a) * 36, cosf(a) * 36, RGB(235,95,150));
         local(-192, 26 + sinf(c) * 36, cosf(c) * 36, RGB(235,95,150));
     }
     for (int i = 0; i < (map ? 0 : 24); i++) {      /* setting sun over the ocean */
         float a = i * PI / 12, b = a + PI / 12;
-        local(-190, 26, 0, RGB(255,235,140));
-        local(-190, 26 + sinf(a) * 24, cosf(a) * 24, RGB(255,90,130));
-        local(-190, 26 + sinf(b) * 24, cosf(b) * 24, RGB(255,90,130));
+        float q = bkOnSky ? 10 : 24, y = bkOnSky ? 18 : 26; unsigned rim = bkOnSky ? RGB(255,196,120) : RGB(255,90,130);
+        local(-190, y, 0, bkOnSky ? RGB(255,246,214) : RGB(255,235,140));
+        local(-190, y + sinf(a) * q, cosf(a) * q, rim);
+        local(-190, y + sinf(b) * q, cosf(b) * q, rim);
     }
 }
 
@@ -4576,9 +4606,9 @@ static void skinBox(float x, float y, float z, float hx, float hy, float hz, uns
 
 /* ---------- Map picker with a picture for every map ---------- */
 #define MAPS 19
-static const int ids[MAPS] = {0,2,5,11,12,13,15,4,9,6,1,3,7,8,10,16,18,14,17};
-static const char *mapName[MAPS] = {"MIAMI","EMBERTON","HIGH TIDE","TERMINUS","DUSTWATER","DERRICK","SKYLINE","ICE RINK","FESTIVAL",
-    "PINBALL","TRAMPOLINE","CATS","ROLLER","TOYS","CANDY","ZOMBIE","NEON ALLEY", "FROSTLINE", "SPLASH STREET"};
+static const int ids[MAPS] = {0,5,17,14,15,4,18,16,2,11,12,13,9,1,3,7,8,10,6};      /* the picker's order; tools/art/cards.py has the same */
+static const char *mapName[MAPS] = {"MIAMI","YACHT","SPLASH STREET","FROSTLINE","SKYLINE","ICE RINK","NEON ALLEY","ZOMBIE","EMBERTON","TERMINUS",
+    "DUSTWATER","DERRICK","FESTIVAL","TRAMPOLINE","CATS","ROLLER","TOYS","CANDY","PINBALL"};
 static void tri2(float ax, float ay, float bx, float by, float cx, float cy, unsigned c) { add(ax, ay, 0, c); add(bx, by, 0, c); add(cx, cy, 0, c); }
 static void dot(float x, float y, float r, unsigned c) {
     for (int i = 0; i < 10; i++) { float a = i * PI / 5, b = a + PI / 5; tri2(x, y, x + cosf(a) * r, y + sinf(a) * r, x + cosf(b) * r, y + sinf(b) * r, c); }
@@ -4586,50 +4616,12 @@ static void dot(float x, float y, float r, unsigned c) {
 static void disk(float x, float y, float r, unsigned c) {        /* smooth: one fan, nothing overlaps */
     for (int i = 0; i < 40; i++) { float a = i * PI / 20, b = a + PI / 20; tri2(x, y, x + cosf(a) * r, y + sinf(a) * r, x + cosf(b) * r, y + sinf(b) * r, c); }
 }
-/* each icon lives in an 88 x 62 tile */
-static void icon(int m, float x, float y) {
-    static const unsigned back[MAPS] = {RGB(240,110,130), RGB(90,30,35), RGB(90,180,240), RGB(150,170,215), RGB(235,180,120), RGB(215,125,80), RGB(120,100,185),
-        RGB(150,210,245), RGB(50,20,80), RGB(30,18,60), RGB(45,50,80), RGB(110,70,80), RGB(90,45,120), RGB(110,175,215), RGB(255,185,210), RGB(70,30,30), RGB(12,12,38), RGB(105,170,232), RGB(120,190,110)};
-    unsigned white = RGB(245,248,255), black = RGB(25,20,30), gold = RGB(255,205,60), pink = RGB(255,70,160), cyan = RGB(60,230,255), red = RGB(225,55,55);
-    rect(x, y, 88, 62, back[m]);
-#define R(a,b,w,h,c) rect(x + (a), y + (b), w, h, c)
-#define T3(a,b,c_,d,e,f,col) tri2(x + (a), y + (b), x + (c_), y + (d), x + (e), y + (f), col)
-    switch (m) {
-    case 18: R(0,46,88,16,RGB(70,72,86)); R(8,22,24,26,white); T3(4,22,20,8,36,22,RGB(70,82,108)); R(56,22,24,26,RGB(176,84,62)); T3(52,22,68,8,84,22,RGB(120,50,40));
-             dot(x + 44, y + 44, 8, pink); dot(x + 36, y + 52, 4, cyan); dot(x + 54, y + 34, 4, gold); break;
-    case 17: T3(0,62,34,12,70,62,RGB(226,238,255)); T3(36,62,64,22,88,62,RGB(246,250,255)); T3(24,26,34,12,44,26,white);
-             R(0,56,88,6,white); T3(0,8,88,26,88,28,black); R(55,19,1,8,black); R(47,27,18,13,red); R(49,30,14,5,cyan); break;
-    case 0: dot(x + 62, y + 24, 14, gold); R(0,44,88,18,RGB(60,40,90)); R(23,22,5,24,black); T3(25,20,6,28,22,16,black); T3(25,20,46,28,30,16,black); T3(25,20,12,12,28,14,black); T3(25,20,40,10,22,14,black); break;
-    case 1: R(0,42,88,20,RGB(60,40,42)); T3(4,42,24,18,44,42,RGB(120,75,55)); R(52,22,22,20,RGB(110,90,85)); T3(48,22,63,8,78,22,RGB(60,30,35)); T3(0,52,30,46,56,58,RGB(255,130,20)); T3(30,46,56,58,88,48,RGB(255,190,50)); break;
-    case 2: R(0,42,88,20,RGB(30,95,150)); T3(10,34,80,34,66,48,white); T3(10,34,66,48,22,48,white); R(30,24,30,10,white); R(36,16,16,8,white); R(34,27,22,3,RGB(60,110,170)); R(46,6,2,10,black); break;
-    case 3: T3(0,44,22,10,46,44,RGB(100,110,135)); T3(14,22,22,10,30,22,white); R(0,50,88,4,RGB(70,55,50)); R(10,26,60,22,red); T3(70,26,82,48,70,48,red); for (int k = 0; k < 4; k++) R(15 + k * 13,30,9,8,white); for (int k = 0; k < 4; k++) dot(x + 18 + k * 15, y + 49, 4, black); break;
-    case 4: dot(x + 66, y + 16, 10, gold); R(0,44,88,18,RGB(175,120,80)); R(20,18,6,32,RGB(50,120,70)); R(10,24,10,5,RGB(50,120,70)); R(10,14,5,14,RGB(50,120,70)); R(26,30,10,5,RGB(50,120,70)); R(31,20,5,14,RGB(50,120,70)); R(50,30,24,18,RGB(160,70,50)); T3(46,30,62,20,78,30,RGB(100,60,50)); break;
-    case 5: R(0,50,88,12,RGB(130,90,60)); T3(30,50,42,8,46,8,black); T3(42,8,46,8,58,50,black); for (int k = 0; k < 4; k++) R(34 + k, 42 - k * 9, 20 - k * 2, 2, black); R(39,5,10,5,gold); R(6,38,22,12,red); R(62,40,18,10,RGB(60,110,140)); break;
-    case 6: for (int k = 0; k < 6; k++) { float h = 16 + (k * 7 % 5) * 7; R(4 + k * 14, 62 - h, 11, h, RGB(45,50,90)); R(7 + k * 14, 66 - h, 3, 3, gold); } R(46,6,2,22,gold); R(26,8,46,3,gold); R(30,11,1,12,black); break;
-    case 7: R(0,44,88,18,white); T3(30,10,42,10,44,36,white); T3(30,10,44,36,28,36,white); T3(28,30,62,34,62,42,white); T3(28,30,62,42,28,42,white); R(30,10,13,4,pink); R(26,46,40,3,RGB(90,100,125)); R(34,42,3,5,black); R(54,42,3,5,black); break;
-    case 8: R(16,42,56,20,black); for (int k = 0; k < 9; k++) { float h = 8 + (k * 11 % 7) * 4; R(18 + k * 6, 40 - h, 4, h, k & 1 ? cyan : pink); } T3(4,0,10,0,40,42,RGB(150,80,230)); T3(84,0,78,0,48,42,RGB(150,80,230)); for (int k = 0; k < 8; k++) dot(x + 8 + k * 10.5f, y + 58, 5, black); break;
-    case 9: T3(14,62,26,4,62,4,RGB(110,40,110)); T3(14,62,62,4,74,62,RGB(110,40,110)); dot(x + 34, y + 20, 6, gold); dot(x + 54, y + 20, 6, gold); dot(x + 44, y + 30, 6, pink); dot(x + 50, y + 42, 4, white); T3(22,52,26,48,40,57,red); T3(66,52,62,48,48,57,red); break;
-    case 10: R(8,40,72,7,RGB(235,120,30)); R(14,42,60,3,black); R(12,47,4,13,white); R(72,47,4,13,white); dot(x + 44, y + 12, 6, gold); R(40,17,9,13,gold); R(31,17,9,3,gold); R(49,17,9,3,gold); R(37,30,4,8,gold); R(48,30,4,8,gold); break;
-    case 11: dot(x + 44, y + 36, 20, RGB(230,135,50)); T3(26,28,28,6,42,18,RGB(230,135,50)); T3(62,28,60,6,46,18,RGB(230,135,50)); dot(x + 36, y + 32, 4, RGB(140,255,90)); dot(x + 52, y + 32, 4, RGB(140,255,90)); R(35,29,2,7,black); R(51,29,2,7,black); T3(40,41,48,41,44,46,pink); break;
-    case 12: T3(26,8,46,8,48,38,white); T3(26,8,48,38,26,38,white); T3(30,30,66,36,66,44,white); T3(30,30,66,44,26,44,white); for (int k = 0; k < 3; k++) dot(x + 32 + k * 14, y + 50, 6, pink); R(26,8,21,4,cyan); break;
-    case 13: dot(x + 44, y + 40, 17, RGB(165,110,70)); dot(x + 44, y + 20, 12, RGB(175,120,78)); dot(x + 33, y + 10, 6, RGB(165,110,70)); dot(x + 55, y + 10, 6, RGB(165,110,70)); dot(x + 44, y + 24, 5, RGB(235,205,165)); dot(x + 39, y + 17, 2, black); dot(x + 49, y + 17, 2, black); break;
-    case 14: R(42,30,4,30,white); dot(x + 44, y + 24, 18, red); dot(x + 44, y + 24, 12, white); dot(x + 44, y + 24, 7, red); R(8,52,72,10,RGB(120,70,40)); break;
-    case 15: R(0,48,88,14,black); dot(x + 44, y + 28, 17, RGB(120,185,100)); R(34,40,20,10,RGB(120,185,100)); dot(x + 37, y + 26, 5, black); dot(x + 51, y + 26, 5, black); dot(x + 38, y + 26, 2, red); dot(x + 52, y + 26, 2, red); R(38,42,12,3,black); break;
-    default: R(6,8,24,54,RGB(30,28,60)); R(58,14,24,48,RGB(30,28,60)); R(12,16,14,4,pink); R(64,22,4,18,cyan); R(10,30,18,3,cyan); R(32,50,24,2,pink); R(34,55,20,2,cyan); dot(x + 44, y + 16, 7, white); break;
-    }
-#undef R
-#undef T3
-}
-static void drawMenu(int pick) {
-    text(174, 24, 12, "MIAMI BY DEAD", RGB(255,60,150));
-    rect(0, 352, 960, 192, RGBA(16,5,34,205));
-    text(480 - (strlen(mapName[pick]) * 24 - 6) / 2.0f, 362, 6, mapName[pick], RGB(255,220,100));
-    for (int i = 0; i < MAPS; i++) {
-        float x = 16 + (i % 10) * 94, y = i < 10 ? 400 : 470;
-        if (i == pick) rect(x - 4, y - 4, 96, 70, RGB(255,255,255));
-        icon(i, x, y);
-    }
-    text(392, 100, 4, "CROSS START", RGB(255,255,255));
+static int rowStep(int pick) { return pick < 10 ? (pick + 10 < MAPS ? 10 : MAPS - 1 - pick) : MAPS - 10; }      /* to the card above or below */
+static void drawMenu(int pick) {                       /* only seen if the picture sheet is missing */
+    text(174, 24, 12, "MIAMI BY DEAD", RGB(240,142,62));
+    rect(0, 352, 960, 192, RGBA(17,22,27,225));
+    text(480 - (strlen(mapName[pick]) * 24 - 6) / 2.0f, 380, 6, mapName[pick], RGB(236,236,230));
+    text(300, 450, 4, "PRESS START OR X TO PLAY", RGB(236,236,230));
 }
 /* ---------- Game ---------- */
 #ifdef BAKE
@@ -4646,7 +4638,7 @@ int main(void) {
     sceCtrlSetSamplingMode(SCE_CTRL_MODE_ANALOG);
 
     fullSpeed(); unsigned boot = msNow();
-    saveRead(); skin = sav.skin; blocky = sav.blocky; mirrorOn = sav.mirror; hiscore = sav.pinball; vitaStart(); frameLock(sav.steady);
+    saveRead(); skin = sav.skin; blocky = sav.blocky; mirrorOn = sav.mirror & 1; bkDetail = !(sav.mirror & 2); hiscore = sav.pinball; vitaStart(); frameLock(sav.steady);
     makeAllSound(); ambP = ambS; voicesLoad();
     SceUID th = sceKernelCreateThread("audio", audioThread, 0x10000100, 0x10000, 0, 0, NULL);
     sceKernelStartThread(th, 0, NULL);
@@ -4672,24 +4664,24 @@ int main(void) {
     glFogi(GL_FOG_MODE, GL_EXP2);
     glFogf(GL_FOG_DENSITY, 0.011f);
     glFogfv(GL_FOG_COLOR, fog);
-    static const GLfloat fogs[19][4] = {{1.00f,0.59f,0.43f,1},
+    static const GLfloat fogs[19][4] = {{0.97f,0.67f,0.49f,1},
         {0.18f,0.16f,0.27f,1},
-        {0.78f,0.31f,0.16f,1},
+        {0.81f,0.63f,0.44f,1},
         {1.00f,0.78f,0.59f,1},
-        {0.05f,0.05f,0.16f,1},
+        {0.07f,0.08f,0.12f,1},
         {0.78f,0.93f,1.00f,1},
         {0.31f,0.12f,0.43f,1},
         {0.43f,0.16f,0.43f,1},
         {1.00f,0.88f,0.75f,1},
         {0.98f,0.51f,0.43f,1},
         {1.00f,0.78f,0.88f,1},
-        {0.84f,0.87f,0.93f,1},
-        {1.00f,0.84f,0.63f,1},
-        {0.96f,0.63f,0.35f,1},
-        {0.82f,0.89f,0.97f,1},
-        {1.00f,0.67f,0.55f,1},
-        {0.43f,0.59f,0.35f,1},
-        {0.78f,0.87f,0.97f,1},
+        {0.71f,0.73f,0.75f,1},
+        {0.87f,0.79f,0.67f,1},
+        {0.89f,0.55f,0.32f,1},
+        {0.76f,0.82f,0.87f,1},
+        {0.88f,0.68f,0.57f,1},
+        {0.33f,0.43f,0.38f,1},
+        {0.54f,0.57f,0.60f,1},
         {0.27f,0.12f,0.35f,1}};
 
     float px = 52, pz = 52, py = 0, vy = 0, yaw = 0, pitch = 0, health, hurt, cool, reload;
@@ -4703,13 +4695,12 @@ int main(void) {
         if (menu && menuOn) {                   /* the map picker shows pictures, so flicking through it costs nothing */
             SceCtrlData p; sceCtrlPeekBufferPositive(0, &p, 1); unsigned h = p.buttons & ~prev; prev = p.buttons;
             SceUInt64 t = sceKernelGetProcessTimeWide(); float d = fminf((t - last) / 1000000.0f, 0.05f); last = t; clockT += d;
-            int step = h & SCE_CTRL_RIGHT ? 1 : (h & SCE_CTRL_LEFT ? MAPS - 1 : (h & SCE_CTRL_DOWN ? 10 : (h & SCE_CTRL_UP ? MAPS - 10 : 0)));
+            int step = h & SCE_CTRL_RIGHT ? 1 : (h & SCE_CTRL_LEFT ? MAPS - 1 : (h & (SCE_CTRL_DOWN | SCE_CTRL_UP) ? rowStep(pick) : 0));
             int go = 0; vitaTouch(clockT);
             if (report) { if (h & (SCE_CTRL_CROSS | SCE_CTRL_CIRCLE | SCE_CTRL_START) || tapped) report = 0; step = 0; h = 0; tapped = 0; }
-            if (tapped && tapY >= 396) { int c = (tapX - 12) / 94, t = c + (tapY >= 466 ? 10 : 0); if (c >= 0 && c < 10 && t < MAPS) { if (t == pick) go = 1; else { pick = t; play(S_CLICK); } } }      /* tap a tile to see it, again to play */
+            if (tapped) { int t = cardAt(tapX, tapY); if (t == pick || (tapY > 488 && tapX > 600)) go = 1; else if (t >= 0) { pick = t; play(S_CLICK); } }      /* tap a card to choose it, again to play */
             if (step) { pick = (pick + step) % MAPS; play(S_CLICK); }
             if (h & (SCE_CTRL_CROSS | SCE_CTRL_START)) go = 1;
-            if (h & SCE_CTRL_SELECT) { int m = ids[pick]; if (m != 6 && m != 9) { go = 1; speedT = BENCH_T; memset(rep, 0, sizeof(rep)); } }
             music = engVol = 0; fsong = -1; ambVol = 0.35f;
             menuDraw(pick, d, go && ids[pick] != loadedMap);
 #ifdef PREVIEW
@@ -4771,7 +4762,7 @@ int main(void) {
         int alive = 0;
 
         if (menu) {
-            int step = hit & SCE_CTRL_RIGHT ? 1 : (hit & SCE_CTRL_LEFT ? MAPS - 1 : (hit & SCE_CTRL_DOWN ? 10 : (hit & SCE_CTRL_UP ? MAPS - 10 : 0)));
+            int step = hit & SCE_CTRL_RIGHT ? 1 : (hit & SCE_CTRL_LEFT ? MAPS - 1 : (hit & (SCE_CTRL_DOWN | SCE_CTRL_UP) ? rowStep(pick) : 0));
             static float settle;                          /* flick through the list freely; the map loads once you stop */
             if (step) { pick = (pick + step) % MAPS; settle = 0.2f; play(S_CLICK); }
             if (settle > 0 && ((settle -= dt) <= 0 || (hit & (SCE_CTRL_CROSS | SCE_CTRL_START)))) { settle = 0; if (ids[pick] != map) load(ids[pick], vbo); restart = 1; }
@@ -4791,7 +4782,7 @@ int main(void) {
         } else if (paused) {
             engVol = 0;
             if (report && (hit & (SCE_CTRL_CIRCLE | SCE_CTRL_START | SCE_CTRL_CROSS))) { report = 0; hit = 0; }
-            if (tapped && !report && tapY >= 112 && tapY < 112 + ITEMS * 35) { choice = (tapY - 112) / 35; hit |= SCE_CTRL_CROSS; }
+            if (tapped && !report && tapY >= PAUSEY && tapY < PAUSEY + ITEMS * PAUSEH) { choice = (tapY - PAUSEY) / PAUSEH; hit |= SCE_CTRL_CROSS; }
             if (hit & SCE_CTRL_UP) choice = (choice + ITEMS - 1) % ITEMS;
             if (hit & SCE_CTRL_DOWN) choice = (choice + 1) % ITEMS;
             int turn = hit & SCE_CTRL_LEFT ? -1 : (hit & (SCE_CTRL_RIGHT | SCE_CTRL_CROSS) ? 1 : 0);
@@ -4801,16 +4792,18 @@ int main(void) {
             if (turn && choice == I_RADAR) sav.round = !sav.round;
             if (turn && choice == I_FOV) fov = fov + turn * 4 > 96 ? 56 : (fov + turn * 4 < 56 ? 96 : fov + turn * 4);
             if (turn && choice == I_TILT) sav.tilt = (sav.tilt + 3 + turn) % 3;
+            if (turn && choice == I_GRAPHICS) { int g = (2 - mirrorOn - bkDetail + 3 + turn) % 3; bkDetail = g < 2; mirrorOn = g < 1; }      /* best, faster, fastest */
             if (turn && choice == I_STEADY) { sav.steady = !sav.steady; frameLock(sav.steady); }
             if (hit & SCE_CTRL_START) paused = 0;
             if (hit & SCE_CTRL_CROSS) {
                 if (choice == I_RESUME) paused = 0;
                 else if (choice == I_AGAIN) { keepBest(map, wave, score); restart = 1; }
                 else if (choice == I_MAPS) { keepBest(map, wave, score); menu = 1; paused = 0; restart = 1; }
+                else if (choice == I_SPEED && map != 6 && map != 9) { keepBest(map, wave, score); paused = 0; restart = 1; speedT = BENCH_T; memset(rep, 0, sizeof(rep)); }
                 else if (choice == I_REPORT) { report = 1; repMake(loadedMap, wave, quality); }
                 else if (choice == I_QUIT) { keepBest(map, wave, score); break; }
             }
-            sav.skin = skin; sav.blocky = blocky; sav.fov = fov; sav.mirror = mirrorOn; sav.pinball = hiscore;
+            sav.skin = skin; sav.blocky = blocky; sav.fov = fov; sav.mirror = mirrorOn | !bkDetail << 1; sav.pinball = hiscore;
             if (!paused && !menu) saveWrite();
         } else if (hit & SCE_CTRL_START) { paused = 1; choice = 0; }
         else if (map == 6) { pinUpdate(pad.buttons, hit, dt); music = engVol = 0; }
@@ -5330,7 +5323,7 @@ int main(void) {
         int fpv = (drive >= 0 && (carFP || isBike[drive])) || (riding && gear == 3);
         { static const GLfloat redFog[4] = {0.45f, 0.04f, 0.1f, 1};
           glFogfv(GL_FOG_COLOR, blood ? redFog : fogs[map]); }
-        glFogf(GL_FOG_DENSITY, map == 18 ? (menu ? 0.008f : 0.02f) : (map == 15 || map == 5 ? 0.004f : (map ? 0.006f : 0.009f)));
+        glFogf(GL_FOG_DENSITY, map == 18 ? (menu ? 0.008f : 0.02f) : map == 17 ? 0.011f : (map == 15 || map == 5 ? 0.004f : (map ? 0.006f : 0.009f)));
         float cx0 = map ? 72 : 52, cz0 = map ? 72 : 52, orbit = clockT * 0.15f;
         if (map == 6) { float sh = nudgeT > 0 ? sinf(nudgeT * 90) * 0.5f : 0; gluLookAt(72 + sh, 29, camZ - 27, 72 + sh, 0, camZ, 0, 1, 0); }
         else if (menu && map == 9) gluLookAt(72 + sinf(orbit) * 16, 13, 46, 72, 3, 100, 0, 1, 0);
@@ -5501,7 +5494,7 @@ int main(void) {
                 flat(x, z - w, x + 1.8f, z + w, 0.03f, RGBA(255, blood ? 40 : 150, 90, 130 - i * 2));
             }
         }
-        if (map == 18) {                             /* rain around the player */
+        if (map == 18 || map == 17) {                /* rain around the player */
             float cx = menu ? 72 : px, cz = menu ? 72 : pz;
             for (int i = 0; i < 220; i++) {
                 float x = cx + (i * 73 % 241) * 0.1f - 12, z = cz + (i * 151 % 239) * 0.1f - 12;
@@ -5861,7 +5854,7 @@ int main(void) {
             }
         }
         }
-        if (speedT > 0) { rect(330, 440, 300, 34, RGBA(8,4,16,200)); text(360, 447, 4, opt ? "SPEED TEST NEW" : "SPEED TEST OLD", RGB(255,220,100)); }
+        if (speedT > 0) { rect(330, 440, 300, 34, RGBA(8,4,16,200)); text(360, 447, 4, opt ? "CHECKING 2 OF 2" : "CHECKING 1 OF 2", RGB(255,220,100)); }
         if (!menu && !dead && !paused && map != 6 && map != 9 && showWave > 0) {                      /* the round number burns in, then fades */
             float k = 0.5f + 0.5f * sinf(showWave * 7); unsigned a = (unsigned)(255 * fminf(1, fminf(showWave, (4.5f - showWave) * 1.5f))) << 24, c = (RGB(255, 40 + 190 * k, 50 + 180 * k) & 0xFFFFFF) | a;
             text(352, 120, 9, "ROUND", c); number(550, 120, 9, wave, c);
@@ -5877,15 +5870,16 @@ int main(void) {
         if (paused) {
             const char *items[ITEMS] = {"RESUME", skin == 0 ? "< STEEL GUNS >" : (skin == 1 ? "< GOLD GUNS >" : "< DIAMOND GUNS >"), blocky ? "< BLOCKY PEOPLE >" : "< REAL PEOPLE >",
                 sav.loaded ? "< START FULLY LOADED >" : "< START WITH A PISTOL >", sav.round ? "< ROUND MINIMAP >" : "< SQUARE MINIMAP >", "< VIEW      >",
-                sav.tilt == 0 ? "< TILT AIM OFF >" : (sav.tilt == 1 ? "< TILT AIM ON >" : "< TILT AIM FLIPPED >"), sav.steady ? "< STEADY 30 FRAMES >" : "< MOST FRAMES >", "RESTART", "MAPS", "REPORT", "QUIT"};
+                sav.tilt == 0 ? "< TILT AIM OFF >" : (sav.tilt == 1 ? "< TILT AIM ON >" : "< TILT AIM FLIPPED >"), mirrorOn && bkDetail ? "< BEST GRAPHICS >" : (bkDetail ? "< FASTER GRAPHICS >" : "< FASTEST GRAPHICS >"), sav.steady ? "< STEADY 30 FRAMES >" : "< MOST FRAMES >", "RESTART", "MAPS", "SPEED CHECK", "REPORT", "QUIT"};
             rect(0, 0, 960, 544, RGBA(12,4,35, choice == I_SKIN || choice == I_BODY || choice == I_RADAR ? 70 : 190));
-            text(366, 40, 10, "PAUSED", RGB(40,240,255));
+            text(366, 24, 10, "PAUSED", RGB(40,240,255));
             for (int i = 0; i < ITEMS; i++) {
-                if (i == choice) rect(270, 112 + i * 35, 420, 32, RGBA(255,40,170,200));
-                text(480 - (strlen(items[i]) * 16 - 4) / 2.0f, 118 + i * 35, 4, items[i], white);
-                if (i == I_FOV) number(506, 118 + i * 35, 4, fov, white);
+                if (i == choice) rect(270, PAUSEY + i * PAUSEH, 420, PAUSEH - 2, RGBA(255,40,170,200));
+                text(480 - (strlen(items[i]) * 16 - 4) / 2.0f, PAUSEY + 5 + i * PAUSEH, 4, items[i], white);
+                if (i == I_FOV) number(506, PAUSEY + 5 + i * PAUSEH, 4, fov, white);
             }
-            if (choice == I_START) text(390, 90, 3, "FROM THE NEXT GAME", RGB(255,220,100));
+            { const char *tip = choice == I_START ? "FROM THE NEXT GAME" : choice == I_GRAPHICS ? "FASTER DROPS REFLECTIONS   FASTEST DROPS SURFACE DETAIL TOO" : choice == I_SPEED ? "A 24 SECOND TEST OF HOW FAST THIS MAP RUNS   ENDS THIS GAME" : choice == I_REPORT ? "A CODE TO SCAN WITH HOW THE GAME HAS BEEN RUNNING" : "";
+              text(480 - strlen(tip) * 6.0f, 84, 3, tip, RGB(255,220,100)); }
         }
         if (paused && report) repDraw();
         if (menu) {

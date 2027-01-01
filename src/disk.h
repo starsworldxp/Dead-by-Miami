@@ -1,6 +1,6 @@
 /* ====================== Reading files, and how long things take ====================== */
 #include <stdio.h>
-#define PRE_ROOM 680000                          /* corners a map may use while its light file waits at the end of sbuf */
+#define PRE_ROOM 520000                          /* corners a map may use while its light file waits at the end of sbuf */
 static struct { unsigned boot, load, make, read, unpack, send, bars; } tm;
 #ifdef BAKE
 static unsigned msNow(void) { return 0; }

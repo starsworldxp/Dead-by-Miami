@@ -56,7 +56,7 @@ foreach(f ${BAKED})
   get_filename_component(n ${f} NAME)
   list(APPEND PACK FILE ${f} maps/${n})
 endforeach()
-file(GLOB PICS "${CMAKE_SOURCE_DIR}/art/menu/*.bin")            # map picker pictures, made by tools/preview/menu.sh
+file(GLOB PICS "${CMAKE_SOURCE_DIR}/art/menu/*.bin")            # map cards (tools/art/cards.py), surfaces (tools/art/mats.py) and a postcard picture of each map
 foreach(f ${PICS})
   get_filename_component(n ${f} NAME)
   list(APPEND PACK FILE ${f} maps/${n})

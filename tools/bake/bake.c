@@ -44,24 +44,24 @@ static float lum(V3 a) { return a.x * 0.3f + a.y * 0.59f + a.z * 0.11f; }
 /* ---------- mood of each map ---------- */
 typedef struct { V3 sun; float sky; V3 amb; float lamps, neon, glow; int grain; } Mood;     /* grain 1 stone, 2 wood, 3 soft, 0 none */
 static const Mood mood[19] = {
-    /* 0 Miami      */ {{1.95f,1.42f,0.82f}, 0.60f, {0.18f,0.17f,0.25f}, 1, 1.3f, 0.95f, 1},
+    /* 0 Miami      */ {{1.95f,1.46f,0.92f}, 0.66f, {0.19f,0.19f,0.23f}, 1, 1.3f, 0.95f, 1},
     /* 1 trampoline */ {{0,0,0}, 0, {0.50f,0.49f,0.55f}, 1, 1.6f, 1, 1},
     /* 2 Emberton   */ {{0.34f,0.20f,0.20f}, 0.50f, {0.26f,0.20f,0.24f}, 1.3f, 2.4f, 1, 1},
     /* 3 cat        */ {{0,0,0}, 0, {0.46f,0.42f,0.43f}, 1.1f, 1.3f, 1, 2},
-    /* 4 ice rink   */ {{0,0,0}, 0, {0.38f,0.40f,0.48f}, 1, 1, 1, 0},
+    /* 4 ice rink   */ {{0,0,0}, 0, {0.50f,0.53f,0.58f}, 1.05f, 1, 1, 0},
     /* 5 High Tide  */ {{1.25f,1.12f,0.90f}, 0.52f, {0.14f,0.16f,0.20f}, 1, 0.5f, 0.9f, 2},
     /* 6 pinball    */ {{0,0,0}, 0, {0.80f,0.78f,0.86f}, 1, 1.0f, 1, 0},
     /* 7 roller     */ {{0,0,0}, 0, {0.46f,0.43f,0.54f}, 1.15f, 1.5f, 1, 2},
     /* 8 toys       */ {{0,0,0}, 0, {0.54f,0.54f,0.57f}, 1, 1, 1, 2},
     /* 9 festival   */ {{0.38f,0.20f,0.24f}, 0.34f, {0.20f,0.16f,0.24f}, 1, 1.6f, 1, 3},
     /* 10 candy     */ {{0.72f,0.66f,0.60f}, 0.44f, {0.16f,0.14f,0.17f}, 1, 0.3f, 0.9f, 3},
-    /* 11 terminus  */ {{0.66f,0.64f,0.62f}, 0.54f, {0.16f,0.17f,0.20f}, 1, 0.5f, 0.9f, 1},
+    /* 11 terminus  */ {{0.52f,0.51f,0.50f}, 0.72f, {0.16f,0.17f,0.19f}, 1, 0.5f, 0.9f, 1},
     /* 12 dustwater */ {{1.35f,1.12f,0.78f}, 0.50f, {0.14f,0.13f,0.14f}, 1, 0.5f, 0.9f, 1},
     /* 13 derrick   */ {{1.45f,1.06f,0.66f}, 0.52f, {0.17f,0.15f,0.17f}, 1, 0.5f, 0.9f, 1},
-    /* 14 frost     */ {{0.58f,0.55f,0.48f}, 0.46f, {0.12f,0.14f,0.18f}, 1, 0.6f, 0.9f, 3},
-    /* 15 skyline   */ {{1.60f,1.12f,0.74f}, 0.56f, {0.16f,0.17f,0.28f}, 1, 1.2f, 0.95f, 1},
+    /* 14 frost     */ {{0.92f,0.86f,0.76f}, 0.52f, {0.15f,0.16f,0.18f}, 1, 0.6f, 0.9f, 3},
+    /* 15 skyline   */ {{1.50f,1.14f,0.82f}, 0.62f, {0.17f,0.18f,0.23f}, 1, 1.2f, 0.95f, 1},
     /* 16 zombie    */ {{0.16f,0.22f,0.16f}, 0.34f, {0.27f,0.31f,0.27f}, 1.3f, 1.8f, 1, 1},
-    /* 17 splat     */ {{1.20f,1.10f,0.88f}, 0.52f, {0.13f,0.14f,0.17f}, 1, 0.4f, 0.9f, 1},
+    /* 17 splash    */ {{0.22f,0.23f,0.25f}, 1.0f, {0.15f,0.16f,0.18f}, 1, 1.2f, 1, 1},
     /* 18 alley     */ {{0.18f,0.20f,0.34f}, 0.50f, {0.42f,0.38f,0.58f}, 1, 3.4f, 1, 1}};
 static const Mood *M;
 static int indoor, night;
@@ -226,8 +226,9 @@ static void run(void (*f)(int, Rng *), int n) {
 }
 
 /* ---------- quads, each with a patch of light texture or light at its corners ---------- */
-typedef struct { Vert v[4]; V3 n; int t0, t1, layer, glow, w, h, x, y, planar; float lu, lv; V3 L[4]; } Quad;
+typedef struct { Vert v[4]; V3 n; int t0, t1, layer, glow, w, h, x, y, planar; float lu, lv; V3 L[4], paint; } Quad;
 static Quad *quad_; static int quadN;
+#include "mats.h"
 static float fx0, fz0, fspan;                                /* the square of floor the floor texture covers */
 static void region(int m) {
     if (m == 0) { fx0 = fz0 = -15; fspan = 162; }
@@ -252,6 +253,18 @@ static void orient(int i, Rng *r) {                           /* which side of a
         for (int k = 0; k < 24; k++) { float a = k * 2.39996f, w = sqrtf((k + 0.5f) / 24); V3 d = add3(add3(mul3(t, cosf(a) * w), mul3(b, sinf(a) * w)), mul3(n, sqrtf(1 - w * w)));
             s[f] += fminf(25, trace(add3(c, mul3(n, 0.01f)), d, 0.001f, 25, 0, 0)); } }
     if (s[1] > s[0] * 1.02f) q->n = mul3(q->n, -1);
+}
+static V3 quadPoint(const Quad *q, float s, float t); static int skyMapOf;
+/* surfaces nobody can ever see: sunk into something else, or the far side of distant scenery */
+static unsigned char *gone;
+static void hidden(int i, Rng *r) {
+    Quad *q = &quad_[i]; gone[i] = 0; V3 m = mul3(add3(pos(&q->v[0]), pos(&q->v[2])), 0.5f);
+    if (fmaxf(fabsf(m.x - 72), fabsf(m.z - 72)) > 96 && skyMapOf != 5) {
+        int seen_ = 0; for (int k = 0; k < 8; k++) seen_ |= dot3(q->n, sub3(v3(k & 1 ? 150 : -40, k & 4 ? 45 : 0, k & 2 ? 150 : -6), m)) > 0; if (!seen_) { gone[i] = 1; return; } }
+    for (int f = 0; f < 2; f++) { V3 n = mul3(q->n, f ? -1 : 1), t, b; frame3(n, &t, &b);
+        for (int p = 0; p < 9; p++) { float s = 0.5f + (p % 3 - 1) * 0.47f, u = 0.5f + (p / 3 - 1) * 0.47f; V3 o = add3(quadPoint(q, s, u), mul3(n, 0.004f));
+            for (int k = 0; k < 10; k++) { float a = k * 2.39996f, w = sqrtf((k + 0.5f) / 10) * 0.97f; if (trace(o, add3(add3(mul3(t, cosf(a) * w), mul3(b, sinf(a) * w)), mul3(n, sqrtf(1 - w * w))), 0.0005f, 0.5f, 1, 0) >= 0.5f) return; } } }
+    gone[i] = 1;
 }
 static void firstLight(int i, Rng *r) {                       /* what each triangle gives back: the bounce */
     V3 n = tri[i].n, p = add3(cent[i], mul3(n, 0.05f));
@@ -311,6 +324,7 @@ static void denoise(V3 *img, int w, int h, int x0, int y0, unsigned char *ok, in
 static float h2(int x, int y) { unsigned h = (unsigned)x * 374761393u + (unsigned)y * 668265263u; h = (h ^ h >> 13) * 1274126177u; return ((h ^ h >> 16) & 65535) / 65535.0f; }
 static float vnoise(float x, float y) { int i = (int)floorf(x), j = (int)floorf(y); float a = x - i, b = y - j; a = a * a * (3 - 2 * a); b = b * b * (3 - 2 * b);
     return (h2(i, j) * (1 - a) + h2(i + 1, j) * a) * (1 - b) + (h2(i, j + 1) * (1 - a) + h2(i + 1, j + 1) * a) * b; }
+#include "dress.h"
 static float fbm(float x, float y, int o) { float s = 0, a = 0.5f; for (; o--; a *= 0.5f, x = x * 2.03f + 7.1f, y = y * 2.03f + 3.7f) s += a * vnoise(x, y); return s; }
 static float grainAt(float x, float z) {                       /* wear and stains, worked into the floor light */
     if (M->grain == 1) return 1 + 0.26f * (fbm(x * 0.35f, z * 0.35f, 5) - 0.48f) + 0.10f * (h2((int)(x * 11), (int)(z * 11)) - 0.5f) - 0.10f * fmaxf(0, 1 - fabsf(fbm(x * 0.22f + 9, z * 0.22f, 5) - 0.48f) * 40);
@@ -358,12 +372,13 @@ static void skyRow(int y, Rng *r) {
         else if (t < 55) { k = (t - 12) / 43; c = add3(mul3(skyC[1], 1 - k), mul3(skyC[2], k)); }
         else { k = fminf(1, (t - 55) / 160); k = k * (2 - k); c = add3(mul3(skyC[2], 1 - k), mul3(skyC[3], k)); }
         V3 glowDir = skyMap == 0 ? norm3(v3(-192, 20, 0)) : norm3(v3(SUN.x, 0.30f, SUN.z)); float g = fmaxf(0, dot3(d, glowDir));
-        float heat = night ? 0.05f : 0.30f; c = add3(c, mul3(mulc(sunC, add3(hz, v3(0.15f,0.12f,0.1f))), heat * (powf(g, 6) * 0.45f + powf(g, 40) * 0.6f)));
+        float heat = night ? 0.05f : 0.30f; c = add3(c, mul3(mulc(sunC, add3(hz, v3(0.15f,0.12f,0.1f))), heat * (powf(g, 6) * 0.45f + powf(g, 40) * 0.6f + (skyMap == 0 ? powf(g, 400) * 0.9f : 0))));
         if (e > 0.01f) {                                                            /* clouds: layers seen in perspective */
             float s = 1 / (sinf(e) + 0.12f), u = cosf(a) * cosf(e) * s, v = sinf(a) * cosf(e) * s, w = fbm(u * 0.9f + 3, v * 0.9f + skyMap * 5.3f, 4);
             float n = fbm(u * 1.5f + w * 1.6f + skyMap * 3.1f, v * 2.4f + w * 1.1f, 6), up = fbm((u + glowDir.x * 0.12f) * 1.5f + w * 1.6f + skyMap * 3.1f, (v + glowDir.z * 0.12f) * 2.4f + w * 1.1f, 6);
-            float cover = fminf(1, fmaxf(0, (n - 0.47f) * 5)) * fminf(1, e * 9) * (night ? 0.5f : 0.85f), lightn = fminf(1, fmaxf(0, 0.55f + (n - up) * 7));
+            int storm = skyMap == 17 || skyMap == 11 || skyMap == 16; float cover = fminf(1, fmaxf(0, (n - (storm ? 0.28f : 0.47f)) * 5)) * fminf(1, e * 9) * (night ? 0.5f : 0.85f), lightn = fminf(1, fmaxf(0, 0.55f + (n - up) * 7));
             V3 under = add3(mul3(skyC[1], 0.55f), mul3(skyC[2], 0.45f)), top = night ? add3(mul3(skyC[1], 1.5f), v3(0.02f,0.02f,0.03f)) : add3(mul3(hz, 0.55f), mul3(sunC, 0.42f + 0.25f * g * g));
+            if (storm) { under = mul3(skyC[2], 0.72f); top = mul3(hz, 0.92f); }
             V3 cl = add3(mul3(under, 1 - lightn), mul3(top, lightn)); c = add3(mul3(c, 1 - cover), mul3(cl, cover));
         }
         px[x * 4] = b8(soft1(c.x)); px[x * 4 + 1] = b8(soft1(c.y)); px[x * 4 + 2] = b8(soft1(c.z)); px[x * 4 + 3] = 255;
@@ -391,6 +406,14 @@ static int place(int n) {                                     /* shelf packing i
     for (int i = 0; i < n; i++) { Quad *q = &quad_[big[i]]; if (x + q->w > BK_TEX) { x = 0; y += sh; sh = 0; } if (y + q->h > BK_TEX) return 0; q->x = x; q->y = y; x += q->w; if (q->h > sh) sh = q->h; }
     return 1;
 }
+/* colour grading: how much of the cartoon colour each map keeps, and the cast it takes on */
+static const struct { float sat; V3 cast; } grade_[19] = {{0.60f,{1.03f,1.0f,0.95f}},{0.72f,{1,1,1}},{0.62f,{1.04f,1.0f,0.94f}},{0.78f,{1,1,0.98f}},{0.70f,{0.96f,1,1.05f}},{0.80f,{1.02f,1.0f,0.97f}},{1,{1,1,1}},{0.70f,{1,0.99f,0.98f}},{0.80f,{1,1,1}},{0.66f,{1,1,0.97f}},
+    {0.78f,{1,1,1}},{0.58f,{1,1,0.98f}},{0.72f,{1.03f,1,0.95f}},{0.62f,{1.04f,1,0.95f}},{0.66f,{0.98f,1,1.03f}},{0.58f,{1.02f,1,0.97f}},{0.55f,{0.96f,1.02f,0.98f}},{0.56f,{0.98f,1,1.01f}},{0.85f,{1,1,1}}};
+static V3 graded(int m, V3 c) {
+    int toy = m == 1 || m == 7 || m == 8 || m == 10 || m == 3 || m == 6;
+    if (!toy && m != 18 && c.y > c.x * 1.12f && c.y > c.z * 1.12f) { float g = c.y * 0.78f; c = add3(mul3(c, 0.35f), mul3(v3(g * 0.80f, g * 0.86f, g * 0.50f), 0.65f)); }      /* real grass and leaves are olive, not mint */
+    if (m == 0 && c.x > 0.72f && c.x > c.z * 1.12f && c.y > c.z) c = mul3(c, 0.86f);                                                                                     /* sand that is not snow-white in the sun */
+    float l = lum(c); V3 g = mulc(add3(mul3(c, grade_[m].sat), mul3(v3(l, l, l), 1 - grade_[m].sat)), grade_[m].cast); return v3(fminf(1, g.x), fminf(1, g.y), fminf(1, g.z)); }
 static void bake(int m, const char *dir) {
     setSky(m); load(m, 0); region(m); gather_();
     int n = worldN / 3; triN = n;
@@ -398,20 +421,23 @@ static void bake(int m, const char *dir) {
     quad_ = realloc(quad_, n * sizeof(Quad)); quadN = 0; memset(quad_, 0, n * sizeof(Quad));
     for (int i = 0; i < n; i++) { Vert *v = &sbuf[i * 3]; Tri *t = &tri[i]; t->a = pos(v); t->e1 = sub3(pos(v + 1), t->a); t->e2 = sub3(pos(v + 2), t->a); t->n = norm3(cross3(t->e1, t->e2));
         cent[i] = mul3(add3(add3(pos(v), pos(v + 1)), pos(v + 2)), 1 / 3.0f); alb[i] = mul3(add3(add3(col3(v[0].c), col3(v[1].c)), col3(v[2].c)), 1 / 3.0f); glowT[i] = emits(v[0].c, cent[i]); order[i] = i; }
+    V3 *raw_ = malloc(n * sizeof(V3)); memcpy(raw_, alb, n * sizeof(V3));
+    for (int i = 0; i < n; i++) if (!glowT[i]) { alb[i] = graded(m, alb[i]); for (int k = 0; k < 3; k++) sbuf[i * 3 + k].c = pack(graded(m, col3(sbuf[i * 3 + k].c)), sbuf[i * 3 + k].c); }
     nodeN = 1; build(0, 0, n);
     for (int i = 0; i < n;) {
         Vert *v = &sbuf[i * 3]; Quad *q = &quad_[quadN++]; int two = i + 1 < n && same(&v[0], &v[3]) && same(&v[2], &v[4]) && v[0].c == v[3].c && v[2].c == v[4].c && dot3(tri[i].n, tri[i + 1].n) > 0.999f;
         q->v[0] = v[0]; q->v[1] = v[1]; q->v[2] = v[2]; q->v[3] = two ? v[5] : v[2]; q->t0 = i; q->t1 = two ? i + 1 : i; q->n = tri[i].n;
         if (dot3(tri[i].e1, tri[i].e1) < 1e-10f && two) q->n = tri[i + 1].n;
-        q->glow = glowT[i]; q->layer = -1; i += two ? 2 : 1;
+        q->paint = raw_[i]; q->glow = glowT[i]; q->layer = -1; i += two ? 2 : 1;
         float lo = 1e9f, hi = -1e9f; for (int k = 0; k < 4; k++) { lo = fminf(lo, q->v[k].y); hi = fmaxf(hi, q->v[k].y); }
         q->layer = lo >= -0.06f && hi <= 0.09f ? 0 : (lo >= -0.06f ? 1 : 2);
         int in = 1; for (int k = 0; k < 4; k++) in &= q->v[k].x >= fx0 && q->v[k].z >= fz0 && q->v[k].x <= fx0 + fspan && q->v[k].z <= fz0 + fspan;
         q->planar = q->layer == 0 && in && fabsf(q->n.y) > 0.7f && !q->glow;
         V3 a = sub3(pos(&q->v[1]), pos(&q->v[0])), b = sub3(pos(&q->v[3]), pos(&q->v[0])); q->lu = sqrtf(dot3(a, a)); q->lv = two ? sqrtf(dot3(b, b)) : 0;
     }
-    run(orient, quadN);
+    run(orient, quadN); skyMapOf = m; gone = realloc(gone, quadN);
     for (int i = 0; i < quadN; i++) { Quad *q = &quad_[i]; tri[q->t0].n = tri[q->t1].n = q->n; }
+    run(hidden, quadN); int lost = 0; { int k = 0; for (int i = 0; i < quadN; i++) if (gone[i]) lost++; else quad_[k++] = quad_[i]; quadN = k; }
     run(firstLight, n); run(corners, quadN);
     need_ = realloc(need_, quadN * sizeof(float)); run(judge, quadN);
     /* give a patch of texture to every surface that needs one, as sharp as will fit */
@@ -436,7 +462,7 @@ static void bake(int m, const char *dir) {
     for (int b = 0; b < BK_BLOCKS; b++) { free(out_[b]); out_[b] = 0; }
     unsigned char *img = malloc(BK_TEX * BK_TEX * 4), *q_;
     memset(img, 255, BK_TEX * BK_TEX * 4);
-    for (int y = 0; y < FPX; y++) for (int x = 0; x < BK_TEX; x++) { int sx = x < FPX ? x : FPX - 1; V3 L = floorL_[y * BK_TEX + sx]; float g = grainAt(fx0 + (sx + 0.5f) * fspan / FPX, fz0 + (y + 0.5f) * fspan / FPX);
+    for (int y = 0; y < FPX; y++) for (int x = 0; x < BK_TEX; x++) { int sx = x < FPX ? x : FPX - 1; V3 L = floorL_[y * BK_TEX + sx]; float g = 0.5f + 0.5f * grainAt(fx0 + (sx + 0.5f) * fspan / FPX, fz0 + (y + 0.5f) * fspan / FPX);
         for (int c = 0; c < 3; c++) img[(y * BK_TEX + x) * 4 + c] = b8((&L.x)[c] / (&top.x)[c] * g * 0.93f); }
     outN[BK_FLOOR] = 0; for (int k = 0; k < BK_MIPS; k++) outN[BK_FLOOR] += (BK_TEX >> k) * (BK_TEX >> k) / 2;
     q_ = out_[BK_FLOOR] = malloc(outN[BK_FLOOR]);
@@ -444,7 +470,7 @@ static void bake(int m, const char *dir) {
         for (int y = 0; y < w / 2; y++) for (int x = 0; x < w / 2; x++) for (int c = 0; c < 4; c++) img[(y * (w / 2) + x) * 4 + c] = (img[(y * 2 * w + x * 2) * 4 + c] + img[(y * 2 * w + x * 2 + 1) * 4 + c] + img[((y * 2 + 1) * w + x * 2) * 4 + c] + img[((y * 2 + 1) * w + x * 2 + 1) * 4 + c] + 2) / 4; }
     memset(img, 255, BK_TEX * BK_TEX * 4); top = mul3(top, 1 / 0.93f);
     for (int i = 0; i < quadN; i++) {
-        Quad *q = &quad_[i]; V3 al = mul3(add3(alb[q->t0], alb[q->t1]), 0.5f);
+        Quad *q = &quad_[i]; V3 al = mul3(add3(alb[q->t0], alb[q->t1]), 0.5f); 
         if (q->glow) { for (int k = 0; k < 4; k++) q->v[k].c = pack(mul3(col3(q->v[k].c), M->glow), q->v[k].c); continue; }
         if (q->planar) { for (int k = 0; k < 4; k++) q->v[k].c = pack(mulc(col3(q->v[k].c), top), q->v[k].c); continue; }
         if (!q->w) { for (int k = 0; k < 4; k++) { V3 c = mulc(col3(q->v[k].c), q->L[k]); q->v[k].c = pack(v3(soft1(c.x), soft1(c.y), soft1(c.z)), q->v[k].c); } continue; }
@@ -458,23 +484,28 @@ static void bake(int m, const char *dir) {
     outN[BK_WALL] = BK_TEX * BK_TEX / 2; out_[BK_WALL] = malloc(outN[BK_WALL]); dxt(img, BK_TEX, BK_TEX, out_[BK_WALL]); free(img);
     /* mesh: sorted into chunks the game can skip when they are off screen */
     qsort(quad_, quadN, sizeof(Quad), byChunk);
-    static BChunk ch[700]; int chN = 0, last = -1; BVert *bv = malloc(quadN * 4 * sizeof(BVert)); int bn = 0;
+    static BChunk ch[700]; int chN = 0, last = -1, bn = 0, bcap = quadN * 8 + 400000; BVert *bv = malloc(bcap * sizeof(BVert)); int used[17] = {0};
     for (int i = 0; i < quadN; i++) {
         Quad *q = &quad_[i]; int key = chunkKey(q);
         if (key != last) { BChunk c = {{1e9f,1e9f,1e9f}, {-1e9f,-1e9f,-1e9f}, bn, 0, q->layer}; ch[chN++] = c; last = key; }
-        BChunk *c = &ch[chN - 1]; c->count += 4;
-        static const float cu[4] = {0, 1, 1, 0}, cv[4] = {0, 0, 1, 1};
-        for (int k = 0; k < 4; k++) { const Vert *v = &q->v[k]; float u, w;
-            if (q->planar) { u = (v->x - fx0) / fspan * FPX; w = (v->z - fz0) / fspan * FPX; } else if (q->w) { u = q->x + 0.5f + cu[k] * (q->w - 1); w = q->y + 0.5f + cv[k] * (q->h - 1); } else { u = 2; w = q->layer == 0 ? BK_TEX - 4 : 2; }
-            BVert b = {v->x, v->y, v->z, v->c, (short)lrintf(u * BK_UV / BK_TEX), (short)lrintf(w * BK_UV / BK_TEX)}; bv[bn++] = b;
-            for (int a = 0; a < 3; a++) { float f = (&v->x)[a]; c->lo[a] = fminf(c->lo[a], f); c->hi[a] = fmaxf(c->hi[a], f); } }
+        BChunk *c = &ch[chN - 1]; int mat = pickMat(m, q, q->paint), np = cutQuad(q, mat); if (np < 0) { mat = M_PLAIN; np = cutQuad(q, mat); } used[mat + 1] += np;
+        if (bn + np * 4 > bcap) { fprintf(stderr, "too many pieces\n"); exit(1); }
+        c->count += np * 4;
+        for (int p = 0; p < np; p++) for (int k = 0; k < 4; k++) { const Piece *o = &piece_[p]; V3 at = o->p[k]; float u, w, s = o->s[k][0], t = o->s[k][1], mu, mv;
+            if (q->planar) { u = (at.x - fx0) / fspan * FPX; w = (at.z - fz0) / fspan * FPX; } else if (q->w) { u = q->x + 0.5f + s * (q->w - 1); w = q->y + 0.5f + t * (q->h - 1); } else { u = 2; w = q->layer == 0 ? BK_TEX - 4 : 2; }
+            if (mat < 0) mu = mv = BK_MATS - 2; else { mu = mat % 4 * 512 + 8 + o->m[k][0] * 124; mv = mat / 4 * 512 + 8 + o->m[k][1] * 124; }
+            V3 a = add3(mul3(col3(q->v[0].c), 1 - s), mul3(col3(q->v[1].c), s)), b = add3(mul3(col3(q->v[3].c), 1 - s), mul3(col3(q->v[2].c), s)); unsigned col = np == 1 ? q->v[k].c : pack(add3(mul3(a, 1 - t), mul3(b, t)), q->v[0].c);
+            BVert r = {at.x, at.y, at.z, col, (short)lrintf(u * BK_UV / BK_TEX), (short)lrintf(w * BK_UV / BK_TEX), (short)lrintf(mu * BK_UV / BK_MATS), (short)lrintf(mv * BK_UV / BK_MATS)}; bv[bn++] = r;
+            for (int x = 0; x < 3; x++) { float f = (&at.x)[x]; c->lo[x] = fminf(c->lo[x], f); c->hi[x] = fmaxf(c->hi[x], f); } }
     }
+    printf("  %d unseen surfaces dropped, %d corners; materials:", lost, bn); for (int i = 0; i < 17; i++) printf(" %d", used[i]); printf("\n");
     outN[BK_MESH] = chN * sizeof(BChunk) + bn * sizeof(BVert); out_[BK_MESH] = malloc(outN[BK_MESH]); memcpy(out_[BK_MESH], ch, chN * sizeof(BChunk)); memcpy(out_[BK_MESH] + chN * sizeof(BChunk), bv, bn * sizeof(BVert)); free(bv);
     outN[BK_SKY] = 0; if (!indoor) { outN[BK_SKY] = BK_SKYW * BK_SKYH * 4; out_[BK_SKY] = malloc(outN[BK_SKY]); skyMap = m; run(skyRow, BK_SKYH); }
     outN[BK_PROBES] = BK_PROBE * BK_PROBE * 2 * 4; out_[BK_PROBES] = malloc(outN[BK_PROBES]); run(probeCell, BK_PROBE * BK_PROBE * 2);
     char path[512]; snprintf(path, sizeof(path), "%s/m%02d.bin", dir, m); FILE *f = fopen(path, "wb"); if (!f) { perror(path); exit(1); }
     BHead h = {BK_MAGIC, bn, chN}; fwrite(&h, sizeof(h), 1, f); int bytes = 0;
     for (int b = 0; b < BK_BLOCKS; b++) { h.raw[b] = outN[b]; if (!outN[b]) continue; unsigned char *z = malloc(outN[b] + outN[b] / 200 + 64); h.packed[b] = lz4(out_[b], outN[b], z); fwrite(z, 1, h.packed[b], f); bytes += h.packed[b]; free(z); }
+    if (outN[BK_MESH] + bytes > 14200000 || bytes > 5900000) { fprintf(stderr, "map %d is too big for the Vita's work buffer\n", m); exit(1); }
     fseek(f, 0, SEEK_SET); fwrite(&h, sizeof(h), 1, f); if (fclose(f)) { perror(path); exit(1); }
     printf("map %2d: %6d tris -> %6d quads, %4d chunks, %5d light patches at %.1f/m, floor scale %.2f %.2f %.2f, %.2f MB (mesh %.2f)\n", m, n, quadN, chN, patches, dens, top.x, top.y, top.z, bytes / 1e6, h.packed[0] / 1e6); fflush(stdout);
 }

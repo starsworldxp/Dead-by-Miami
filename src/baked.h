@@ -5,7 +5,8 @@
 #ifndef BK_DIR
 #define BK_DIR "app0:maps"
 #endif
-static int bkOn, bkSky, bkChunks, bkVerts, bkTinted;
+static int bkOn, bkSky, bkChunks, bkVerts, bkTinted, bkMat, bkDetail = 1, bkTwo;     /* bkMat: material sheet loaded; bkDetail: wanted (options) */
+static GLuint bkMatTex;
 static GLuint bkVbo, bkNear, bkDyn, bkDome, bkTex[4];          /* textures: floor, wall, sky, character light */
 static BChunk bkChunk[700];
 static int bkFloorN; static float bkFarK;
@@ -53,7 +54,22 @@ static void bakedInit(void) {
     for (int i = 0; i < DOMEA; i++) for (int j = 0; j < DOMEE; j++) for (int k = 0; k < 4; k++) {
         float u = (float)(i + (k == 1 || k == 2)) / DOMEA, v = (float)(j + (k >= 2)) / DOMEE; v *= v * 0.5f + 0.5f;
         float a = u * 2 * PI, e = (-6 + 96 * v) * PI / 180;
-        BVert b = {cosf(a) * cosf(e) * 300, sinf(e) * 300, sinf(a) * cosf(e) * 300, 0xFFFFFFFFu, u * BK_UV, v * BK_UV}; dome[n++] = b;
+        BVert b = {cosf(a) * cosf(e) * 300, sinf(e) * 300, sinf(a) * cosf(e) * 300, 0xFFFFFFFFu, u * BK_UV, v * BK_UV, 0, 0}; dome[n++] = b;
+    }
+    {   /* brick, concrete, planks, sand...: one sheet for every map, read once at the start */
+        int size = 0; for (int k = 0; k < BK_MATMIPS; k++) size += (BK_MATS >> k) * (BK_MATS >> k) / 2;
+        unsigned char *p = (unsigned char *)sbuf; Disk f = dopen(BK_DIR "/mats.bin");
+        if (DOK(f)) {
+            if (size <= (int)sizeof(sbuf) && dread(f, p, size)) {
+                glGenTextures(1, &bkMatTex); glBindTexture(GL_TEXTURE_2D, bkMatTex);
+                for (int k = 0; k < BK_MATMIPS; k++) { int w = BK_MATS >> k; glCompressedTexImage2D(GL_TEXTURE_2D, k, GL_COMPRESSED_RGB_S3TC_DXT1_EXT, w, w, 0, w * w / 2, p); p += w * w / 2; sceGxmTransferFinish(); }
+#ifdef GL_TEXTURE_MAX_LEVEL
+                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, BK_MATMIPS - 1);
+#endif
+                texSetup(GL_CLAMP_TO_EDGE, GL_LINEAR_MIPMAP_NEAREST); glBindTexture(GL_TEXTURE_2D, 0); bkMat = 1;
+            }
+            dclose(f);
+        }
     }
     glBindBuffer(GL_ARRAY_BUFFER, bkDome); glBufferData(GL_ARRAY_BUFFER, sizeof(dome), dome, GL_STATIC_DRAW); glBindBuffer(GL_ARRAY_BUFFER, 0);
 }
@@ -125,6 +141,18 @@ static void bakedTex(int t) {                                  /* -1: plain draw
     glEnable(GL_TEXTURE_2D); glBindTexture(GL_TEXTURE_2D, bkTex[t]); glEnableClientState(GL_TEXTURE_COORD_ARRAY);
     glMatrixMode(GL_TEXTURE); glLoadIdentity(); glScalef(1.0f / BK_UV, 1.0f / BK_UV, 1); glMatrixMode(GL_MODELVIEW);
 }
+/* the material sheet on the second texture unit, doubled so that mid grey leaves the paint as it is: same pass, no extra draws */
+static void bakedMats(int on) {
+    if (!bkMat || !bkDetail || on == bkTwo) return;
+    bkTwo = on; glActiveTexture(GL_TEXTURE1); glClientActiveTexture(GL_TEXTURE1);
+    if (on) {
+        glEnable(GL_TEXTURE_2D); glBindTexture(GL_TEXTURE_2D, bkMatTex); glEnableClientState(GL_TEXTURE_COORD_ARRAY);
+        glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_COMBINE); glTexEnvi(GL_TEXTURE_ENV, GL_COMBINE_RGB, GL_MODULATE); glTexEnvi(GL_TEXTURE_ENV, GL_COMBINE_ALPHA, GL_REPLACE);
+        glTexEnvi(GL_TEXTURE_ENV, GL_SRC0_RGB, GL_TEXTURE); glTexEnvi(GL_TEXTURE_ENV, GL_SRC1_RGB, GL_PREVIOUS); glTexEnvi(GL_TEXTURE_ENV, GL_SRC0_ALPHA, GL_PREVIOUS); glTexEnvf(GL_TEXTURE_ENV, GL_RGB_SCALE, 2);
+        glMatrixMode(GL_TEXTURE); glLoadIdentity(); glScalef(1.0f / BK_UV, 1.0f / BK_UV, 1); glMatrixMode(GL_MODELVIEW);
+    } else { glDisableClientState(GL_TEXTURE_COORD_ARRAY); glDisable(GL_TEXTURE_2D); }
+    glActiveTexture(GL_TEXTURE0); glClientActiveTexture(GL_TEXTURE0);
+}
 static void quads(GLuint vbo, int first, int count) {
     glBindBuffer(GL_ARRAY_BUFFER, vbo);
     for (; count > 0; first += 28000, count -= 28000) {
@@ -132,13 +160,14 @@ static void quads(GLuint vbo, int first, int count) {
         glVertexPointer(3, GL_FLOAT, sizeof(BVert), (const void *)at);
         glColorPointer(4, GL_UNSIGNED_BYTE, sizeof(BVert), (const void *)(at + offsetof(BVert, c)));
         glTexCoordPointer(2, GL_SHORT, sizeof(BVert), (const void *)(at + offsetof(BVert, u)));
+        if (bkTwo) { glClientActiveTexture(GL_TEXTURE1); glTexCoordPointer(2, GL_SHORT, sizeof(BVert), (const void *)(at + offsetof(BVert, mu))); glClientActiveTexture(GL_TEXTURE0); }
         glDrawArrays(GL_QUADS, 0, count > 28000 ? 28000 : count);
     }
     glBindBuffer(GL_ARRAY_BUFFER, 0);
 }
 static void bakedLayer(int layer, int flip) {
     int first = 0, count = 0;
-    bakedTex(layer ? 1 : 0);
+    bakedTex(layer ? 1 : 0); if (!flip) bakedMats(1);           /* reflections go without */
     for (int i = 0; i < bkChunks; i++) {
         const BChunk *c = &bkChunk[i];
         if (c->layer != layer || !seen(c, flip)) continue;
@@ -147,7 +176,7 @@ static void bakedLayer(int layer, int flip) {
         first = c->first; count = c->count;
     }
     if (count) quads(bkVbo, first, count);
-    bakedTex(-1);
+    bakedMats(0); bakedTex(-1);
 }
 /* the glossy floor, see-through so the flipped world shows, more so further away */
 static void bakedGloss(float px, float pz, float gloss) {
@@ -172,7 +201,7 @@ static void bakedGloss(float px, float pz, float gloss) {
     quads(bkNear, 0, n);
     glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
     glDepthFunc(GL_LEQUAL); glEnable(GL_BLEND); glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-    bakedTex(0); quads(bkNear, 0, n); bakedTex(-1);
+    bakedTex(0); bakedMats(1); quads(bkNear, 0, n); bakedMats(0); bakedTex(-1);
     glDisable(GL_BLEND); glDepthFunc(GL_LESS);
 }
 static void bakedSky(float x, float z) {                       /* call with fog and depth writes off */

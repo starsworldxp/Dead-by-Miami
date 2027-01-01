@@ -22,7 +22,7 @@ Build: [![Build VPK](https://github.com/starsworldxp/Miami-by-Dead/actions/workf
 
 | | |
 |:-:|:-:|
-| <img src="./art/readme/miami.jpg" alt="Miami at sunset" width="400"/> | <img src="./art/readme/high_tide.jpg" alt="High Tide, aboard the yacht" width="400"/> |
+| <img src="./art/readme/miami.jpg" alt="Miami at sunset" width="400"/> | <img src="./art/readme/yacht.jpg" alt="Yacht, a three-hulled ship far out at sea" width="400"/> |
 | <img src="./art/readme/neon_alley.jpg" alt="Neon Alley" width="400"/> | <img src="./art/readme/maps.jpg" alt="Choosing a map" width="400"/> |
 
 <sub>Pictures taken from the game's PC preview.</sub>
@@ -74,7 +74,7 @@ Nightly
 | Cross / Circle | Jump / sprint |
 | D-pad up / down | Medkit / grenade |
 | D-pad right / left | Knife / VICE mode, when the heat bar is full |
-| Select | Floor reflections on or off |
+| Select | Floor reflections on or off (off is faster) |
 | Start | Pause and options |
 
 ## VICE mode
@@ -98,10 +98,10 @@ Every game ends with a postcard from wherever they got you. Reach rounds 5, 10 a
 <img src="./art/readme/postcard.jpg" alt="Game over postcard from Miami" width="400"/>
 
 ## Options
-Gun finish, real or blocky people, round or square minimap, field of view, tilt aiming, and a steady 30 frames.
+Gun finish, real or blocky people, round or square minimap, field of view, tilt aiming, graphics (best, faster or fastest), and a steady 30 frames.
 
-## Speed test
-Press Select on the map screen. The game spends 24 seconds comparing its old and new drawing, then shows the result as a QR code to scan.
+## Speed check
+Not a setting, just a measurement: pick Speed check in the pause menu and the game spends 24 seconds on the spot among 24 zombies, then tells you how many frames a second that map runs at. To make the game faster, change Graphics in the same menu.
 
 # Building
 Needs Docker and a C compiler. The first step works out the lighting, people and sounds; the second makes `build/MiamiByDead.vpk`.
@@ -121,4 +121,5 @@ No license has been chosen for the game yet. The zombie voices keep their own: s
 - [VitaSDK](https://vitasdk.org) for the tools that make Vita homebrew possible
 - [Flare](https://flarerpg.org) for some of the zombie voices: [CC-BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/)
 - [Freedoom](https://freedoom.github.io) for the other zombie voices: BSD-3-Clause
+- [Barlow Condensed](https://github.com/jpt/barlow) lettering on the map screen: [SIL Open Font License 1.1](./art/fonts/OFL.txt)
 - stb_dxt for picture compression: MIT license / public domain

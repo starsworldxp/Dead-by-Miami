@@ -7,7 +7,9 @@ static void fullSpeed(void) {}
 #endif
 
 static int keepBest(int m, int w, int score); static void repDraw(void); static int report;
-enum { I_RESUME, I_SKIN, I_BODY, I_START, I_RADAR, I_FOV, I_TILT, I_STEADY, I_AGAIN, I_MAPS, I_REPORT, I_QUIT, ITEMS };
+enum { I_RESUME, I_SKIN, I_BODY, I_START, I_RADAR, I_FOV, I_TILT, I_GRAPHICS, I_STEADY, I_AGAIN, I_MAPS, I_SPEED, I_REPORT, I_QUIT, ITEMS };
+#define PAUSEY 108
+#define PAUSEH 30
 /* the heat bar, under the crosshair at the foot of the screen */
 static void viceBar(float t) {
     float k = vice > 0 ? vice / 15 : heat; unsigned c = vice > 0 ? (beatAt / BEAT & 1 ? RGB(60,230,255) : RGB(255,60,170)) : (heat >= 1 ? RGB(255,90 + 80 * sinf(t * 9),190) : RGB(255,60,150));
@@ -59,16 +61,22 @@ static float crowd(float px, float py, float pz, float yaw, int alive) {
 /* ---------- the map picker ---------- */
 #define PICW 1024
 #define PICH 512
-static int menuOn, picNow = -1, picSlot; static float picT, dwell; static GLuint picTex[2];
+static int menuOn, picNow = -1, picSlot; static float dwell; static GLuint picTex[2];
 static int picLoad(int i) {
     static unsigned char pic[PICW * PICH / 2]; char path[64]; snprintf(path, sizeof(path), BK_DIR "/p%02d.bin", i);
     Disk f = dopen(path); if (!DOK(f)) return 0;
     int ok = dread(f, pic, sizeof(pic)); dclose(f); if (!ok) return 0;
     picSlot ^= 1; glBindTexture(GL_TEXTURE_2D, picTex[picSlot]);
     glCompressedTexImage2D(GL_TEXTURE_2D, 0, GL_COMPRESSED_RGB_S3TC_DXT1_EXT, PICW, PICH, 0, sizeof(pic), pic); sceGxmTransferFinish(); texSetup(GL_CLAMP_TO_EDGE, GL_LINEAR);
-    glBindTexture(GL_TEXTURE_2D, 0); picNow = i; return 1;
+    glBindTexture(GL_TEXTURE_2D, 0); return 1;
 }
-static void menuInit(void) { glGenTextures(2, picTex); menuOn = picLoad(0) && picLoad(0); if (menuOn) preStart(); }
+static GLuint cardTex;
+static void menuInit(void) {                                 /* one sheet holds every card, name and prompt, so browsing never touches the memory card */
+    glGenTextures(2, picTex); glGenTextures(1, &cardTex); Disk f = dopen(BK_DIR "/cards.bin"); if (!DOK(f)) return;
+    unsigned char *p = (unsigned char *)sbuf; if (dread(f, p, 1024 * 1024 / 2)) {
+        glBindTexture(GL_TEXTURE_2D, cardTex); glCompressedTexImage2D(GL_TEXTURE_2D, 0, GL_COMPRESSED_RGB_S3TC_DXT1_EXT, 1024, 1024, 0, 1024 * 1024 / 2, p); sceGxmTransferFinish(); texSetup(GL_CLAMP_TO_EDGE, GL_LINEAR); glBindTexture(GL_TEXTURE_2D, 0); menuOn = 1; preStart(); }
+    dclose(f);
+}
 static void picQuad(int slot, unsigned alpha, float t, float x0, float y0, float x1, float y1) {
     float z = 0.06f + 0.05f * sinf(t * 0.21f), u = z * (0.5f + 0.5f * sinf(t * 0.13f)), v = z * (0.5f + 0.5f * cosf(t * 0.17f)), w = 1 - z;             /* a slow drift keeps it alive */
     static Vert q[4]; static float uv[8]; float X[4] = {x0, x1, x1, x0}, Y[4] = {y0, y0, y1, y1};
@@ -89,7 +97,7 @@ static int keepBest(int m, int w, int score) {
 static float cardT; static int cardNew;
 static void postcard(float dt, int m, int w, int kills, int score) {
     int at = 0; for (int i = 0; i < MAPS; i++) if (ids[i] == m) at = i;
-    if (cardT == 0 && picNow != at) picLoad(at);
+    if (cardT == 0) picLoad(at);
     float was = cardT; cardT += dt; if (cardT < 1.1f) { nv = 0; rect(0, 0, 960, 544, RGBA(120,0,20,(unsigned)(200 * fminf(1, cardT)))); draw(dbuf, 0, nv); return; }
     float in = fminf(1, (cardT - 1.1f) * 3), drop_ = (1 - in) * (1 - in) * 560; unsigned white = RGB(255,255,255), ink = RGB(60,36,70), pink = RGB(255,50,140);
     nv = 0; rect(0, 0, 960, 544, RGBA(14,4,26,235)); rect(64, 26 - drop_ + 8, 840, 478, RGBA(0,0,0,120)); rect(56, 22 - drop_, 840, 478, RGB(250,244,230)); draw(dbuf, 0, nv);
@@ -110,20 +118,43 @@ static void postcard(float dt, int m, int w, int kills, int score) {
     if (cardT > 2) { text(228, 512, 4, "START  AGAIN", white); text(560, 512, 4, "CIRCLE  MAPS", white); }
     draw(dbuf, 0, nv);
 }
+/* ---- the picker: 19 cards in two rows. Places on the sheet match tools/art/cards.py ---- */
+#define CARDW 94
+#define CARDH 210
+static float cardX(int i) { return (i < 10 ? 1 : 49) + i % 10 * 96; }
+static float cardY(int i) { return i < 10 ? 54 : 270; }
+static int cardAt(int x, int y) { for (int i = 0; i < MAPS; i++) if (x >= cardX(i) - 1 && x < cardX(i) + CARDW + 1 && y >= cardY(i) && y < cardY(i) + CARDH) return i; return -1; }
+static Vert cq[400]; static float cuv[800]; static int cqN;
+static void sheet(float u, float v, float w, float h, float x, float y, float k, unsigned c) {       /* a piece of the sheet, k times its size */
+    if (cqN > 396) return;
+    float X[4] = {x, x + w * k, x + w * k, x}, Y[4] = {y, y, y + h * k, y + h * k}, U[4] = {u, u + w, u + w, u}, V[4] = {v, v, v + h, v + h};
+    for (int i = 0; i < 4; i++) { Vert q = {X[i], Y[i], 0, c}; cuv[cqN * 2] = U[i] / 1024; cuv[cqN * 2 + 1] = V[i] / 1024; cq[cqN++] = q; }
+}
+static void slab_(float x, float y, float w, float h, unsigned c) { int n = cqN; sheet(1019, 1019, 2, 2, x, y, 1, c); if (cqN > n) { cq[n + 1].x = cq[n + 2].x = x + w; cq[n + 2].y = cq[n + 3].y = y + h; } }      /* plain colour */
 static void menuDraw(int pick, float dt, int loading) {
-    if (pick != picNow) { if (picLoad(pick)) picT = 0; picNow = pick; dwell = 0; preWant = -1; }
-    dwell += dt; picT += dt; if (dwell > 0.25f || loading) preWant = ids[pick] == loadedMap ? -1 : ids[pick];
-    glDisable(GL_FOG); glDisable(GL_DEPTH_TEST); glDepthMask(GL_TRUE); glClearColor(0, 0, 0, 1); glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    static float grow; if (pick != picNow) { picNow = pick; dwell = 0; grow = 0; preWant = -1; }
+    dwell += dt; grow = fminf(1, grow + dt * 7); if (dwell > 0.25f || loading) preWant = ids[pick] == loadedMap ? -1 : ids[pick];       /* read it ready while you look */
+    glDisable(GL_FOG); glDisable(GL_DEPTH_TEST); glDepthMask(GL_TRUE); glClearColor(17 / 255.0f, 22 / 255.0f, 27 / 255.0f, 1); glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     glMatrixMode(GL_TEXTURE); glLoadIdentity(); glMatrixMode(GL_PROJECTION); glLoadIdentity(); glOrtho(0, 960, 544, 0, -1, 1); glMatrixMode(GL_MODELVIEW); glLoadIdentity();
     glEnable(GL_BLEND); glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-    glEnableClientState(GL_VERTEX_ARRAY); glEnableClientState(GL_COLOR_ARRAY); glEnableClientState(GL_TEXTURE_COORD_ARRAY); glEnable(GL_TEXTURE_2D);
-    if (picT < 0.25f) picQuad(picSlot ^ 1, 255, clockT, 0, 0, 960, 544);
-    picQuad(picSlot, (unsigned)(255 * fminf(1, picT * 4)), clockT, 0, 0, 960, 544);
+    const unsigned white = 0xFFFFFFFFu, dim = RGB(176,180,184), orange = RGB(240,142,62), line = RGBA(150,170,180,26); int m = ids[pick], best = sav.best[m]; cqN = 0;
+    sheet(560, 800, 400, 200, 0, 0, 2.72f, white);                                          /* the ground colour, a faint grid over it */
+    for (int k = 1; k < 10; k++) slab_(k * 96, 0, 1, 544, line); for (int k = 1; k < 6; k++) slab_(0, k * 96 - 14, 960, 1, line);
+    sheet(0, 650, 256, 50, 12, 2, 0.94f, white); sheet(296, 656, 200, 44, 752, 8, 1, white); slab_(264, 28, 474, 2, RGBA(240,142,62,110));
+    for (int i = 0; i < MAPS; i++) if (i != pick) sheet(i % 10 * 96 + 1, i / 10 * 212 + 1, CARDW, CARDH, cardX(i), cardY(i), 1, dim);
+    float k = 1 + 0.07f * grow, x = fminf(960 - CARDW * k - 5, fmaxf(5, cardX(pick) - CARDW * (k - 1) / 2)), y = cardY(pick) - CARDH * (k - 1) / 2, w = CARDW * k, h = CARDH * k;
+    for (int g = 0; g < 4; g++) { float q = 5 + g * 2.2f; slab_(x - q, y - q, w + q * 2, h + q * 2, RGBA(240,120,40, 34)); }
+    slab_(x - 3, y - 3, w + 6, h + 6, orange); sheet(pick % 10 * 96 + 1, pick / 10 * 212 + 1, CARDW, CARDH, x, y, k, white);
+    slab_(0, 490, 960, 54, RGB(17,22,27)); slab_(0, 490, 960, 2, orange);
+    sheet(pick % 4 * 256, 428 + pick / 4 * 44, 250, 44, 14, 496, 1, white);
+    if (best > 0) { sheet(600, 708, 112, 34, 286, 500, 1, white); int d[3], n = 0; for (int v = best; v && n < 3; v /= 10) d[n++] = v % 10; for (int i = 0; i < n; i++) sheet(d[n - 1 - i] * 28, 752, 28, 40, 400 + i * 20, 496, 0.95f, white); }
+    else if (m != 6 && m != 9) sheet(740, 708, 150, 34, 286, 500, 1, white);
+    if (loading) sheet(400, 704, 130, 44, 800, 496, 1, white); else sheet(0, 704, 340, 44, 610, 496, 1, grow < 1 || sinf(clockT * 3) > -0.6f ? white : RGB(190,190,186));
+    glEnableClientState(GL_VERTEX_ARRAY); glEnableClientState(GL_COLOR_ARRAY); glEnableClientState(GL_TEXTURE_COORD_ARRAY); glEnable(GL_TEXTURE_2D); glBindTexture(GL_TEXTURE_2D, cardTex);
+    glVertexPointer(3, GL_FLOAT, sizeof(Vert), cq); glColorPointer(4, GL_UNSIGNED_BYTE, sizeof(Vert), &cq[0].c); glTexCoordPointer(2, GL_FLOAT, 0, cuv); glDrawArrays(GL_QUADS, 0, cqN);      /* the whole screen in one go */
     glDisableClientState(GL_TEXTURE_COORD_ARRAY); glDisable(GL_TEXTURE_2D); glBindTexture(GL_TEXTURE_2D, 0);
-    buf = dbuf; cap = 220000; nv = 0; drawMenu(pick);
-    { int m = ids[pick]; if (sav.best[m]) { text(24, 364, 4, "BEST ROUND", RGB(200,190,220)); number(192, 364, 4, sav.best[m], RGB(255,255,255)); } if (m != 6 && m != 9) for (int k = 0; k < 3; k++) stamp(826 + k * 46, 374, 18, k, stamps(m) > k); }
-    if (ids[pick] != 6 && ids[pick] != 9) text(372, 132, 3, "SELECT  SPEED TEST", RGB(210,200,230));
-    if (loading) { rect(330, 236, 300, 64, RGBA(10, 3, 24, 225)); text(480 - 7 * 16 + 4, 250, 8, "LOADING", RGB(255, 220, 100)); }
+    buf = dbuf; cap = 220000; nv = 0;
+    if (m != 6 && m != 9) for (int q = 0; q < 3; q++) stamp(474 + q * 42, 518, 17, q, stamps(m) > q);
     if (report) { nv = 0; repDraw(); }
     draw(dbuf, 0, nv); glDisableClientState(GL_VERTEX_ARRAY); glDisableClientState(GL_COLOR_ARRAY); vglSwapBuffers(GL_FALSE);
     if (loading) { glFinish(); preStop(); }
@@ -188,5 +219,7 @@ static void repDraw(void) {
     static char made[155]; if (strcmp(made, repText)) { qrMake(repText); strcpy(made, repText); }
     const int s = 10, x0 = 300, y0 = 62; rect(0, 0, 960, 544, RGBA(12, 4, 35, 255)); rect(x0 - 40, y0 - 40, QN * s + 80, QN * s + 80, RGB(255, 255, 255));
     for (int y = 0; y < QN; y++) for (int x = 0; x < QN; x++) if (qm[y][x]) rect(x0 + x * s, y0 + y * s, s, s, RGB(0, 0, 0));
-    text(232, 490, 4, "SCAN THIS AND SEND ME THE TEXT", RGB(255, 220, 100)); text(372, 518, 3, "CIRCLE TO GO BACK", RGB(255, 255, 255));
+    { int k = strstr(repText, "TEST") ? 1 : 2; float f = rep[k].n ? 1000 * rep[k].n / rep[k].sum : 0;                        /* the answer in plain words, beside the code */
+      const char *w = f >= 50 ? "VERY SMOOTH" : f >= 29 ? "SMOOTH" : f >= 24 ? "PLAYABLE" : "SLOW"; text(28, 190, 3, "THIS MAP RUNS AT", RGB(255,255,255)); number(28, 216, 12, (int)(f + 0.5f), RGB(255,220,100)); text(28, 290, 3, "FRAMES A SECOND", RGB(255,255,255)); text(28, 316, 4, w, RGB(60,230,200)); }
+    text(292, 490, 4, "SCAN FOR THE FULL REPORT", RGB(255, 220, 100)); text(372, 518, 3, "CIRCLE TO GO BACK", RGB(255, 255, 255));
 }
