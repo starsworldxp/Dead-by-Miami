@@ -2850,7 +2850,7 @@ static void buildPeople(void) {
 }
 
 /* people to draw this frame */
-typedef struct { float x, y, z, yaw, legs, armL, armR, spread, scale, fall; int look, lod, flash; } Actor;
+typedef struct { float x, y, z, yaw, legs, armL, armR, spread, scale, fall; int look, lod, flash, girl, pose; } Actor;
 static Actor actor[260];
 static int actorN, closeN, midN;
 static float quality = 1;              /* drops if the frame rate does, so big crowds stay playable */
@@ -2887,10 +2887,87 @@ static void actorShadows(Vert *dst, int *n, int max) {
         footShadow(dst, n, max, a->x + 0.34f, a->y - 0.003f, a->z + 0.16f, 0.34f * a->scale);     /* thrown away from the sun */
     }
 }
+/* ---------- Zombie girl: a textured 3D model with ready-made animation frames (assets/girl.bin) ---------- */
+enum { GIRL_WALK = 0, GIRL_WALK_N = 32, GIRL_RUN = 32, GIRL_RUN_N = 24, GIRL_HIT = 56, GIRL_HIT_N = 16, GIRL_DIE = 72, GIRL_DIE_N = 16, GIRL_FRAMES = 88 };
+static struct { GLuint vb, ib, tex; int nv, ni; } girl[3];       /* near, middle, far */
+static int girlOk;                                               /* 0: file missing, use the old women instead */
+static int girlPart(FILE *f, int l) {
+    unsigned h[3];
+    if (fread(h, 4, 3, f) != 3 || h[0] > 20000 || h[1] > 60000 || h[2] > 1024) return 0;
+    int nv_ = h[0], ni = h[1], ts = h[2], ok = 0;
+    size_t uvAt = (size_t)nv_ * 12 * GIRL_FRAMES;
+    unsigned short *ix = malloc(ni * 2);
+    float *v = malloc(nv_ * 12);
+    short *q = malloc(nv_ * 6);
+    unsigned char *px = malloc(ts * ts * 4);
+    if (ix && v && q && px && fread(ix, 2, ni, f) == (size_t)ni && fread(v, 8, nv_, f) == (size_t)nv_) {
+        glGenBuffers(1, &girl[l].vb); glGenBuffers(1, &girl[l].ib); glGenTextures(1, &girl[l].tex);
+        glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, girl[l].ib);
+        glBufferData(GL_ELEMENT_ARRAY_BUFFER, ni * 2, ix, GL_STATIC_DRAW);
+        glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
+        glBindBuffer(GL_ARRAY_BUFFER, girl[l].vb);
+        glBufferData(GL_ARRAY_BUFFER, uvAt + nv_ * 8, NULL, GL_STATIC_DRAW);
+        glBufferSubData(GL_ARRAY_BUFFER, uvAt, nv_ * 8, v);
+        ok = 1;
+        for (int k = 0; k < GIRL_FRAMES && ok; k++) {
+            ok = fread(q, 6, nv_, f) == (size_t)nv_;
+            for (int i = 0; i < nv_ * 3; i++) v[i] = q[i] * 0.0001f;
+            glBufferSubData(GL_ARRAY_BUFFER, (size_t)k * nv_ * 12, nv_ * 12, v);
+        }
+        glBindBuffer(GL_ARRAY_BUFFER, 0);
+        ok = ok && fread(px, 3, ts * ts, f) == (size_t)(ts * ts);
+        for (int i = ts * ts - 1; i >= 0; i--) { unsigned char r = px[i * 3], g = px[i * 3 + 1], b = px[i * 3 + 2]; px[i * 4] = r; px[i * 4 + 1] = g; px[i * 4 + 2] = b; px[i * 4 + 3] = 255; }
+        glBindTexture(GL_TEXTURE_2D, girl[l].tex);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, ts, ts, 0, GL_RGBA, GL_UNSIGNED_BYTE, px);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glGenerateMipmap(GL_TEXTURE_2D);
+        glBindTexture(GL_TEXTURE_2D, 0);
+        girl[l].nv = nv_; girl[l].ni = ni;
+    }
+    free(ix); free(v); free(q); free(px);
+    return ok;
+}
+static void loadGirl(void) {
+    unsigned h[2];
+    FILE *f = fopen("app0:assets/girl.bin", "rb");
+    if (!f) return;
+    if (fread(h, 4, 2, f) == 2 && h[0] == 0x314C5247 && h[1] == GIRL_FRAMES) girlOk = girlPart(f, 0) && girlPart(f, 1) && girlPart(f, 2);
+    fclose(f);
+}
+static void drawGirls(void) {
+    int any = 0;
+    for (int i = 0; i < actorN; i++) any |= actor[i].girl;
+    if (!any) return;
+    glDisableClientState(GL_COLOR_ARRAY);
+    glEnable(GL_TEXTURE_2D); glEnableClientState(GL_TEXTURE_COORD_ARRAY);
+    for (int l = 0; l < 3; l++) {
+        glBindTexture(GL_TEXTURE_2D, girl[l].tex);
+        glBindBuffer(GL_ARRAY_BUFFER, girl[l].vb); glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, girl[l].ib);
+        for (int i = 0; i < actorN; i++) {
+            const Actor *a = &actor[i];
+            if (!a->girl || a->lod != l) continue;
+            if (a->flash) glColor4f(1, 0.35f, 0.3f, 1); else glColor4f(1, 1, 1, 1);      /* red when shot */
+            glPushMatrix();
+            glTranslatef(a->x, a->y, a->z);
+            glRotatef(a->yaw * 180 / PI, 0, 1, 0);
+            glScalef(a->scale, a->scale, a->scale);
+            glVertexPointer(3, GL_FLOAT, 12, (const void *)((size_t)a->pose * girl[l].nv * 12));
+            glTexCoordPointer(2, GL_FLOAT, 8, (const void *)((size_t)girl[l].nv * 12 * GIRL_FRAMES));
+            glDrawElements(GL_TRIANGLES, girl[l].ni, GL_UNSIGNED_SHORT, 0);
+            glPopMatrix();
+        }
+    }
+    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0); glBindBuffer(GL_ARRAY_BUFFER, 0);
+    glColor4f(1, 1, 1, 1);
+    glDisableClientState(GL_TEXTURE_COORD_ARRAY); glDisable(GL_TEXTURE_2D); glBindTexture(GL_TEXTURE_2D, 0);
+    glEnableClientState(GL_COLOR_ARRAY);
+}
 static void drawActors(void) {
     glBindBuffer(GL_ARRAY_BUFFER, cvbo);
     for (int i = 0; i < actorN; i++) {
         const Actor *a = &actor[i];
+        if (a->girl) continue;
         const Look *L = &looks[a->look];
         float sx = L->man ? 0.235f : 0.178f, hx = L->man ? 0.09f : 0.082f;
         if (a->flash) { glDisableClientState(GL_COLOR_ARRAY); glColor4f(1, 1, 1, 1); }
@@ -2911,6 +2988,7 @@ static void drawActors(void) {
         if (a->flash) glEnableClientState(GL_COLOR_ARRAY);
     }
     glBindBuffer(GL_ARRAY_BUFFER, 0);
+    drawGirls();
 }
 /* soft round shadow under a standing person */
 static void footShadow(Vert *dst, int *n, int max, float x, float y, float z, float r) {
@@ -4675,6 +4753,7 @@ static void number(float x, float y, float s, int v, unsigned c) {
 typedef struct { float x, z, yaw, t, hit, atk, die, y; int hp; float tx, tz; int kind, counted; float lx, lz, check, strict; int stuck; /* kind: 0 walker 1 runner 2 brute */ } Zombie;
 static Zombie zed[MAXZ];
 
+static int wave = 1, left, lastOne;
 static int mannequin;
 static int blocky;                      /* character style: 0 realistic, 1 blocky */
 static int bikini;                      /* club swimwear (adult dancers) */
@@ -4796,6 +4875,15 @@ static void zombie(const Zombie *e, int i) {
     int look = i & 1 ? men[(i / 2) % 4] : women[(i / 2) % 8];
     float dx = e->x - camX, dz = e->z - camZ_;
     Actor *a = addActor(look, e->x, e->y, e->z, e->yaw, dx * dx + dz * dz);
+    if (girlOk && !(i & 1) && !dance && !mannequin) {             /* every woman zombie is the 3D girl */
+        float ph = e->t * (e->kind == 1 ? 1.45f : 1.1f) + i * 0.137f; ph -= floorf(ph);
+        a->girl = 1; a->flash = e->hit > 0; a->scale = e->kind == 2 ? 1.22f : 1;
+        if (e->hp <= 0) a->pose = GIRL_DIE + (int)((GIRL_DIE_N - 1) * fminf(1, fmaxf(0, 1 - e->die / 0.6f)));
+        else if (e->atk > 0 && dx * dx + dz * dz < 9) a->pose = GIRL_HIT + (int)((GIRL_HIT_N - 1) * fminf(1, fmaxf(0, 1 - e->atk / 0.9f)));
+        else if (e->kind == 1 || wave > 3 || lastOne) a->pose = GIRL_RUN + (int)(ph * GIRL_RUN_N) % GIRL_RUN_N;
+        else a->pose = GIRL_WALK + (int)(ph * GIRL_WALK_N) % GIRL_WALK_N;
+        return;
+    }
     float w = sinf(e->t * 7);
     a->legs = w * 27;
     a->armL = dance ? 120 + dance * 40 : 78 + w * 7;
@@ -4808,7 +4896,6 @@ static void zombie(const Zombie *e, int i) {
 }
 
 /* ---------- Rounds and zombie behaviour ---------- */
-static int wave = 1, left, lastOne;
 static float spawnT;
 static int roundSize(int w) { return w == 1 ? 7 : 8 + w * 6; }                 /* 20, 26, 32 ... */
 static int roundCap(int w) { int c = w == 1 ? 6 : 10 + w * 3; return c > MAXZ ? MAXZ : c; }
@@ -5815,6 +5902,7 @@ int main(void) {
     glGenBuffers(1, &vbo);
     buildPeople();
     makeDetail();
+    loadGirl();
     load(0, vbo);
     
     int menu = 1, pick = 0, drive = -1;
